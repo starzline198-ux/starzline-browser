@@ -13,7 +13,7 @@ before(async () => { s = await site(); process.env.LOCALAPPDATA = fake; b = awai
 test("lists what the other browser has, ticking only the safe ones", async () => {
   b.open("starzline://settings"); const p = await b.page("starzline://settings"); const tick = name => p.locator("label.ext", { hasText: name }).locator("input"); await tick("Night Pages").waitFor({ timeout: 15000 });
   assert.equal(await tick("Night Pages").isChecked(), true); assert.equal(await tick("Safe Wallet").isChecked(), false); assert.equal(await tick("Old Thing").isDisabled(), true); await tick("Broken").check();
-  await p.locator("button", { hasText: "Bring it over" }).click(); await p.locator("[role=status]", { hasText: "1 extension" }).waitFor({ timeout: 20000 }); assert.match(await p.locator("[role=status]").textContent(), /Broken: The engine didn't accept it/);
+  await p.locator("button", { hasText: "Bring it over" }).click(); await p.locator("[role=status]", { hasText: "1 extension" }).waitFor({ timeout: 20000 }); assert.match(await p.locator("[role=status]", { hasText: "1 extension" }).textContent(), /Broken: The engine didn't accept it/);
 });
 test("the copy works and the original isn't touched", async () => {
   const l = await exts(); assert.deepEqual(l.map(x => [x.name, x.version, x.on, x.popup, x.options]), [["Night Pages", "2.0", true, true, true]]); assert.equal(l[0].access[0], "Read and change everything on every website you visit");

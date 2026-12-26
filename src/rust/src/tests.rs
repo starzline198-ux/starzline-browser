@@ -98,3 +98,14 @@ fn moving_in_from_chrome_and_firefox() {
     for t in ["", "a", "ab", "abc", "Sam Ågren <svg/>"] { let b = favicons::base64(t.as_bytes()); assert_eq!(favicons::unbase64(b.as_bytes()).unwrap(), t.as_bytes()); assert_eq!(favicons::data_url(&format!("data:text/plain;base64,{b}")).unwrap(), t.as_bytes()); }
     assert_eq!(favicons::data_url("data:image/svg+xml,%3Csvg/%3e 5%").unwrap(), b"<svg/> 5%"); assert!(favicons::data_url("https://x.com/a,b").is_none()); assert!(favicons::unbase64(b"!!").is_none());
 }
+
+#[test]
+fn google_accounts_are_read_only_from_googles_own_pages() {
+    use crate::core::accounts::*;
+    for u in ["https://www.google.com/", "https://mail.google.com/mail/u/1/#inbox", "https://myaccount.google.com/?x=1"] { assert!(shows_account(u), "{u}") }
+    for u in ["http://www.google.com/", "https://sites.google.com/view/x", "https://docs.google.com/", "https://www.google.com.evil.example/", "https://evil.example/www.google.com", "https://www.google.com@evil.example/", "starzline://newtab"] { assert!(!shows_account(u), "{u}") }
+    assert_eq!(picture_url("https://lh3.googleusercontent.com/ogw/abc=s32-c-mo").as_deref(), Some("https://lh3.googleusercontent.com/ogw/abc=s96-c"));
+    for u in ["http://lh3.googleusercontent.com/a", "https://evil.example/a=s32", "https://googleusercontent.com.evil.example/a", "https://evilgoogleusercontent.com/a", ""] { assert_eq!(picture_url(u), None, "{u}") }
+    assert_eq!(address("https://mail.google.com/mail/", "a+b&c@example.com"), "https://mail.google.com/mail/?authuser=a%2Bb%26c%40example.com");
+    assert_eq!(letter(&Account { email: "kim@example.com".into(), ..Default::default() }), "K");
+}

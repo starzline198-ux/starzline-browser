@@ -61,6 +61,15 @@ type Mark = { url?: string; title: string; children?: Mark[] };
 const rows = (title: string, list: Entry[]) => list.length ? h("section", null, h("h3", null, title), h("div", { class: "list" }, ...list.map(r => link(r.url, "item", favicon(r.url), h("span", { class: "main" }, h("span", { class: "t" }, r.title), h("span", { class: "u" }, r.shown)))))) : null;
 
 let sheet: HTMLElement | null = null;
+const APPS: [string, string, string][] = [["Account", "user", "https://myaccount.google.com/"], ["Search", "search", "https://www.google.com/"], ["Maps", "map-pin", "https://maps.google.com/"], ["YouTube", "circle-play", "https://www.youtube.com/"], ["Play", "shopping-bag", "https://play.google.com/"], ["News", "newspaper", "https://news.google.com/"], ["Gmail", "mail", "https://mail.google.com/mail/"], ["Meet", "video", "https://meet.google.com/"], ["Chat", "message-square", "https://chat.google.com/"], ["Drive", "folder", "https://drive.google.com/"], ["Calendar", "calendar", "https://calendar.google.com/"], ["Photos", "image", "https://photos.google.com/"], ["Docs", "file-text", "https://docs.google.com/document/"], ["Sheets", "table", "https://docs.google.com/spreadsheets/"], ["Translate", "languages", "https://translate.google.com/"]];
+let apps: HTMLElement | null = null;
+function googleApps() {
+  if (apps) { apps.remove(); apps = null; return; }
+  apps = h("div", { class: "sheet gapps", role: "dialog", "aria-label": "Google apps" }, ...APPS.map(([n, i, u]) => link(u, "tile", h("span", { class: "plate" }, icon(i, 19)), h("span", { class: "name clip" }, n)))); document.body.append(apps); apps.querySelector("a")?.focus();
+}
+const shutApps = () => { if (apps) googleApps(); };
+document.addEventListener("click", e => { if (apps && !apps.contains(e.target as Node)) shutApps(); }); document.addEventListener("keydown", e => { if (e.key === "Escape" && apps) { shutApps(); document.querySelector<HTMLElement>(".apps button")?.focus(); } });
+
 function customise() {
   if (sheet) { sheet.remove(); sheet = null; return; }
   const pick = async (b: string) => { if (b === "image") { try { if (!await call("background.pick")) return; s = await call<Settings>("settings.get"); } catch (e) { oops(e); return; } } else await set("background", b); draw(); sheet = null; customise(); };
@@ -83,7 +92,7 @@ async function draw() {
     page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, h("h1", null, "Private window")), searchBar(),
       h("div", { class: "below pv" }, h("p", null, "When you close this window, Starzline forgets the pages you visited, cookies, and anything you typed into forms. Files you download and bookmarks you add are kept."), h("p", null, "This hides your activity from other people who use this PC. It doesn't make you anonymous: websites, your internet provider, and whoever runs your network can still see what you do.")));
   } else {
-    page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, s.showClock ? clock() : null), searchBar(), h("div", { class: "below" }, tiles()), h("nav", { class: "apps", "aria-label": "Google" }, link("https://mail.google.com/mail/", "", "Gmail"), link("https://www.google.com/imghp", "", "Images")), h("div", { class: "brand" }, star(13), "Starzline"), h("footer", null, h("button", { class: "ib", type: "button", title: "Customise this page", "aria-label": "Customise this page", on: { click: customise } }, icon("sliders-horizontal", 17))));
+    page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, s.showClock ? clock() : null), searchBar(), h("div", { class: "below" }, tiles()), h("nav", { class: "apps", "aria-label": "Google" }, link("https://mail.google.com/mail/", "", "Gmail"), link("https://www.google.com/imghp", "", "Images"), iconButton("grip", "Google apps", e => { e.stopPropagation(); googleApps(); })), h("div", { class: "brand" }, star(13), "Starzline"), h("footer", null, h("button", { class: "ib", type: "button", title: "Customise this page", "aria-label": "Customise this page", on: { click: customise } }, icon("sliders-horizontal", 17))));
   }
   if (sky) { const c = sky; const m = await import("./sky.js"); m.paint(c, document.documentElement.dataset.theme === "light", isPrivate); }
   if (isPrivate) return;

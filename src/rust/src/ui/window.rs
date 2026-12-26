@@ -7,7 +7,7 @@ use super::strip::Strip;
 use super::surface::{El, Surface, Ui, act, button_width};
 use super::theme::{self, Color};
 use super::{dialogs, input, marks, menus};
-use crate::core::{bookmarks, commands::{self, keys_for}, downloads, omnibox, paths::log, session::{self, SavedTab}, settings, shell};
+use crate::core::{accounts, bookmarks, commands::{self, keys_for}, downloads, omnibox, paths::log, session::{self, SavedTab}, settings, shell};
 use crate::engine::{env, lifecycle, shield, tab::{Prompt, State, Tab}};
 use crate::events::Event;
 use crate::{app, exec};
@@ -99,10 +99,12 @@ impl Window {
         // --- toolbar buttons
         let Some(t) = self.active() else { return }; let narrow = wide - 12.0 < 620.0; let by = y + (tool_h - 32.0) / 2.0; let mut x = 7.0; let b = |w: &Rc<Self>, ui: &mut Ui, x: &mut f32, icon, name: &str, key, off: bool, f: fn(&Rc<Window>)| { let r = Rect::new(*x, by, 34.0, 32.0); *x += 36.0; w.tool_off(ui, r, icon, name, key, 17.0, off, f) };
         b(self, ui, &mut x, "arrow-left", "Back", "back", !t.can_back(), |w| w.run("back")); b(self, ui, &mut x, "arrow-right", "Forward", "forward", !t.can_forward(), |w| w.run("forward")); let busy = t.loading.get(); b(self, ui, &mut x, if busy { "x" } else { "rotate-cw" }, if busy { "Stop" } else { "Reload" }, "reload", false, |w| if let Some(t) = w.active() { w.run(if t.loading.get() { "stop" } else { "reload" }) }); if settings::cur().show_home { b(self, ui, &mut x, "house", "Home", "home", false, |w| w.run("home")) } let left = x;
-        let (orb, has) = (settings::cur().ai_button && !self.private, !downloads::all().is_empty()); let n = [has, orb, !narrow, !narrow, true].iter().filter(|v| **v).count(); x = wide - 7.0 - n as f32 * 36.0 + 2.0; let ar = Rect::new(left + 5.0, y + (tool_h - if tool_h < 40.0 { 30.0 } else { 34.0 }) / 2.0, (x - 6.0 - left - 5.0).max(60.0), if tool_h < 40.0 { 30.0 } else { 34.0 });
+        let (orb, has) = (settings::cur().ai_button && !self.private, !downloads::all().is_empty()); let n = [has, orb, !narrow, !narrow, !self.private, true].iter().filter(|v| **v).count(); x = wide - 7.0 - n as f32 * 36.0 + 2.0; let ar = Rect::new(left + 5.0, y + (tool_h - if tool_h < 40.0 { 30.0 } else { 34.0 }) / 2.0, (x - 6.0 - left - 5.0).max(60.0), if tool_h < 40.0 { 30.0 } else { 34.0 });
         if has { let on = downloads::all().iter().any(|d| d.running()); let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; self.tool_off(ui, r, "", "Downloads", "downloads", 17.0, false, |w| w.show_downloads()); ui.pen.icon("download", r, 17.0, if on { p.accent_text } else { p.text }) }
         if orb { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; self.tool_off(ui, r, "", "Orb assistant", "assistant", 17.0, false, |w| w.run("assistant")); ui.pen.orb(r.center(19.0, 19.0), &p, None) }
-        if !narrow { b(self, ui, &mut x, "puzzle", "Extensions", "", false, |w| w.open_internal("extensions")); b(self, ui, &mut x, "settings", "Settings", "", false, |w| w.open_internal("settings")) } b(self, ui, &mut x, "ellipsis-vertical", "Menu", "", false, |w| w.show_main_menu());
+        if !narrow { b(self, ui, &mut x, "puzzle", "Extensions", "", false, |w| w.open_internal("extensions")); b(self, ui, &mut x, "settings", "Settings", "", false, |w| w.open_internal("settings")) }
+        if !self.private { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; let who = accounts::all().into_iter().next(); self.tool_off(ui, r, if who.is_some() { "" } else { "user" }, "Google accounts", "", 17.0, false, |w| w.show_accounts()); if let Some(a) = who { ui.avatar(&a, r.center(24.0, 24.0)) } }
+        b(self, ui, &mut x, "ellipsis-vertical", "Menu", "", false, |w| w.show_main_menu());
         self.address.draw(ui, self, ar);
         // --- under the toolbar
         let mut under = y + tool_h; if self.shows_marks() { ui.pen.fill(Rect::new(0.0, under, wide, 36.0), 0.0, p.surface); marks::draw(ui, self, Rect::new(8.0, under, wide - 16.0, 34.0)); under += 36.0 } if let Some(q) = self.prompt() { self.draw_prompt(ui, &t, &q, Rect::new(0.0, under, wide, 46.0)) } self.draw_loading(ui, y + tool_h - 2.0);

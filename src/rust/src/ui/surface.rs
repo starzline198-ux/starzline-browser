@@ -26,6 +26,8 @@ pub enum Role { #[default] Button, Tab, Tabs, Text, Edit, Item, Tip }
 #[derive(Clone, Default)]
 pub struct El {
     pub id: String, pub rect: Rect, pub role: Role, pub name: String,
+    /// A fuller name for screen readers than the one written on it.
+    pub say: String,
     pub auto: &'static str, pub status: &'static str, pub help: String,
     pub off: bool, pub selected: bool, pub focusable: bool, pub opens: bool,
     pub click: Option<Act>, pub middle: Option<Act>, pub right: Option<Act>, pub double: Option<Act>,
@@ -210,6 +212,7 @@ impl Ui<'_> {
     pub fn sort_from<K: Ord>(&mut self, from: usize, mut key: impl FnMut(&str) -> K) { self.els[from..].sort_by_key(|e| key(&e.id)) }
     pub fn add(&mut self, mut e: El) {
         if let Some(c) = self.clip { let (x, y) = (e.rect.x.max(c.x), e.rect.y.max(c.y)); let r = Rect::new(x, y, e.rect.right().min(c.right()) - x, e.rect.bottom().min(c.bottom()) - y); if r.w <= 0.0 || r.h <= 0.0 { return } e.rect = r }
+        if !e.say.is_empty() { e.name = std::mem::take(&mut e.say) }
         if e.id.is_empty() { e.id = format!("{:?}#{}", e.role, self.els.len()) }
         if self.els.iter().any(|x| x.id == e.id) { e.id = format!("{}#{}", e.id, self.els.len()) } self.els.push(e) // two of the same name would send a screen reader round in circles
     }
@@ -226,6 +229,11 @@ impl Ui<'_> {
 
     /// A website's icon. Nearly black ones get a light backing in the dark theme, or they'd disappear.
     pub fn site_icon(&self, i: &crate::core::favicons::Picture, r: Rect, k: f32) { if self.p.dark && theme::is_murky(i) { self.pen.fill(r.inset(-1.5), 4.0, theme::Color::of((235, 238, 248)).fade(0.92 * k)) } self.pen.picture(i, r, k) }
+    /// Someone's picture in a circle, or the first letter of their name.
+    pub fn avatar(&mut self, a: &crate::core::accounts::Account, r: Rect) {
+        if let Some(i) = crate::core::accounts::picture(a) { return self.pen.picture(&i, r, 1.0) }
+        let c = self.p.accent; self.pen.fill(r, r.w / 2.0, c); let c = self.p.on_accent; self.line_mid(&crate::core::accounts::letter(a), r, font(r.w * 0.48).bold(), c)
+    }
     /// A square button with an icon in it, used across the toolbar and panels.
     pub fn icon_button(&mut self, r: Rect, icon: &'static str, size: f32, c: Color, e: El) {
         let id = e.id.clone(); let k = self.glide(&format!("h:{id}"), if self.is_hot(&id) && !e.off { 1.0 } else { 0.0 }, if self.is_hot(&id) { 80.0 } else { 140.0 }); let down = self.is_down(&id);
@@ -237,8 +245,6 @@ impl Ui<'_> {
         let id = e.id.clone(); let hot = self.is_hot(&id) && !e.off; let k = if e.off { 0.45 } else { 1.0 }; let f = if main { font(12.5).bold() } else { font(12.5) }; self.pen.fill(r, 8.0, if main { self.p.accent } else { self.p.hover }.fade(k)); if hot { self.pen.fill(r, 8.0, self.p.hover) } if self.is_down(&id) { self.pen.fill(r, 8.0, self.p.hover) }
         let c = if main { self.p.on_accent } else { self.p.text }.fade(k); if left { self.line(&e.name, Rect::new(r.x + 13.0, r.y, r.w - 26.0, r.h), f, c); } else { self.line_mid(&e.name, r, f, c) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
     }
-    /// Gives the last control a fuller name for screen readers than the one written on it.
-    pub fn rename_last(&mut self, name: String) { if let Some(e) = self.els.last_mut() { e.name = name } }
     /// The background of a row in a list or menu.
     pub fn row(&mut self, r: Rect, lit: bool, e: El) { let id = e.id.clone(); if lit { self.pen.fill(r, 8.0, self.p.press) } else if self.is_hot(&id) && !e.off { self.pen.fill(r, 8.0, self.p.hover) } self.ring(&id, r, 8.0); self.add(El { rect: r, ..e }) }
 }

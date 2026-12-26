@@ -1,0 +1,22 @@
+import { test, before, after } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, existsSync } from "node:fs"; import { join } from "node:path"; import { Browser, site, until, sleep } from "./harness.mjs";
+// Google's page is a stand-in served in its place: no real account is involved, and nothing is sent to Google.
+let b, s, p, who = null; const has = name => b.ui("has", { name }), file = () => existsSync(join(b.dir, "accounts.json")) ? readFileSync(join(b.dir, "accounts.json"), "utf8") : "";
+const google = () => `<!doctype html><title>Google</title><a href="https://example.com/" aria-label="Google Account: Mallory (mallory@example.com)">not the real one</a>` + (who ? `<a href="https://accounts.google.com/SignOutOptions?hl=en" aria-label="Google Account: ${who[0]}  \n(${who[1]})"><img src=""></a>` : `<a href="https://accounts.google.com/ServiceLogin?hl=en">Sign in</a>`);
+const cookie = on => p.evaluate(on => { document.cookie = "SID=stand-in; domain=.google.com; path=/; secure" + (on ? "" : "; max-age=0"); }, on);
+const visit = async () => { await p.goto("https://www.google.com/"); await cookie(!!who); if (who) await until(() => file().startsWith(`[{"email":"${who[1]}"`), who[1] + " noticed"); };
+before(async () => { s = await site(); b = await new Browser().start([s.url("/one")]); p = await b.page("/one"); await p.context().route("https://www.google.com/**", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: google() })); });
+after(async () => { await b.stop().catch(() => {}); b.clean(); s.close(); });
+
+test("offers to sign in when nobody is", async () => { await b.click("Google accounts"); await until(() => has("Sign in to Google"), "sign in"); await b.ui("keys", { keys: "esc" }); await until(async () => !(await has("Sign in to Google")), "closed"); });
+test("lists the accounts Google shows, the last one used first", async () => {
+  who = ["Sam Green", "sam@example.com"]; await visit(); who = ["Kim Åberg", "kim@example.com"]; await visit();
+  await b.click("Google accounts"); await until(() => has("Open Gmail as kim@example.com"), "second account"); assert.ok(await has("Sam Green, sam@example.com")); await sleep(800); assert.ok(await has("Open Gmail as sam@example.com"), "still listed once the sign-in has been checked");
+  await until(() => file().includes("kim@example.com"), "saved"); assert.deepEqual(JSON.parse(file()).map(a => a.email), ["kim@example.com", "sam@example.com"]); assert.equal(JSON.parse(file())[0].name, "Kim Åberg"); assert.ok(!file().includes("mallory"));
+  await b.click("Sam Green, sam@example.com"); await until(() => b.pages().some(x => x.url() === "https://www.google.com/?authuser=sam%40example.com"), "opened as Sam");
+});
+test("other websites can't add an account", async () => { await p.goto(s.url("/two")); await p.evaluate(() => { document.body.innerHTML = '<a href="https://accounts.google.com/SignOutOptions" aria-label="Google Account: Eve (eve@example.com)">x</a>'; }); await sleep(2000); assert.ok(!file().includes("eve@")); });
+test("signing out empties the list", async () => { who = null; await visit(); await until(() => !file().includes("@"), "emptied"); assert.ok(!existsSync(join(b.dir, "accounts.json.bak")) || !readFileSync(join(b.dir, "accounts.json.bak"), "utf8").includes("@")); });
+test("the list doesn't outlast the sign-in when cookies are gone", async () => { who = ["Kim Åberg", "kim@example.com"]; await visit(); await until(() => file().includes("kim@"), "listed again"); await cookie(false); await b.click("Google accounts"); await until(() => has("Sign in to Google"), "sign in offered"); await until(() => !file().includes("@"), "emptied"); await b.ui("keys", { keys: "esc" }); });
+test("the new tab page has the Google apps", async () => { await b.ui("keys", { keys: "ctrl+t" }); const n = await b.page("starzline://newtab"); await n.click('.apps button'); assert.equal(await n.locator(".gapps a").count(), 15); await n.keyboard.press("Escape"); assert.equal(await n.locator(".gapps").count(), 0); });
+test("private windows don't show accounts", async () => { await b.ui("keys", { keys: "ctrl+shift+n" }); await until(async () => (await b.ui("windows")).length === 2, "private window"); const names = await b.ui("names"); assert.equal(names.filter(n => n === "Google accounts").length, 1); });
+test("nothing went wrong behind the scenes", () => assert.equal(b.log(), ""));

@@ -5,7 +5,7 @@ triangle-alert info search globe volume-2 volume-x moon download folder folder-o
 pin pin-off history bookmark send square chevron-down chevron-right chevron-left check eye-off gauge keyboard palette
 shield sliders-horizontal external-link clock import cookie layers refresh-cw camera mic map-pin bell clipboard image
 snowflake circle-stop grip-vertical log-in key-round bot mouse-pointer-click message-square zoom-in printer maximize
-app-window monitor sun user circle-alert upload list folder-plus panel-right plug`.split(/\s+/);
+app-window monitor sun user circle-alert upload list folder-plus panel-right plug grip mail log-out user-plus calendar newspaper file-text table languages circle-play shopping-bag video`.split(/\s+/);
 
 const nums = s => (s.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || []);
 const argc = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 };

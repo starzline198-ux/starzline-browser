@@ -1,4 +1,5 @@
 //! Data and rules. Nothing in here draws anything.
+pub mod accounts;
 pub mod bookmarks;
 pub mod commands;
 pub mod downloads;

@@ -3,7 +3,7 @@
 use super::com::{h, text, yes};
 use super::{env, lifecycle, measure, shield, tab::Tab};
 use crate::ai::client;
-use crate::core::{Res, bookmarks, commands, downloads, favicons, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
+use crate::core::{Res, accounts, bookmarks, commands, downloads, favicons, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
 use serde_json::{Map, Value, json};
@@ -80,7 +80,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         // privacy
         "clear" => {
             let hours = a["hours"].as_f64().unwrap_or(0.0); let all = hours <= 0.0; let from = if all { 0 } else { now() - (hours * 3_600_000.0) as i64 }; let mut k = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
-            if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() }
+            if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear() }
             for (n, v) in [("cookies", COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE), ("cache", COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE), ("passwords", COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE), ("autofill", COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL)] { if wants(a, n) { k |= v } }
             if k.0 != 0 { let p = profile()?.cast::<ICoreWebView2Profile2>().map_err(|e| e.message())?; let (from, to) = (from as f64 / 1000.0, now() as f64 / 1000.0 + 60.0); ask!(done ClearBrowsingDataCompletedHandler, |cb| p.ClearBrowsingDataInTimeRange(k, from, to, &cb)).map_err(|e| e.message())? } Value::Null
         }

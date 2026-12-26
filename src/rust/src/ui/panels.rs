@@ -5,7 +5,7 @@ use super::menus::{self, Item, item, line};
 use super::popup::{self, Kind, Place, Popup};
 use super::surface::{El, Ui, act};
 use super::window::Window;
-use crate::core::{bookmarks, commands::keys_for, downloads::{self, Item as Download}, omnibox, settings, shell};
+use crate::core::{accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, omnibox, settings, shell};
 use crate::engine::{com::{get, h, text}, env, shield, tab::{State, Tab}};
 use crate::{app, ask, exec};
 use std::cell::{Cell, RefCell};
@@ -27,7 +27,7 @@ pub async fn forget_permission(p: &ICoreWebView2Profile, origin: &str, kind: COR
 pub async fn cookies(v: &ICoreWebView2, url: &str) -> Vec<ICoreWebView2Cookie> {
     let Ok(m) = v.cast::<ICoreWebView2_2>().and_then(|v| unsafe { v.CookieManager() }) else { return vec![] }; let u = h(url); let Ok(Some(l)) = ask!(GetCookiesCompletedHandler, |cb| m.GetCookies(&u, &cb)) else { return vec![] }; (0..get(|n| unsafe { l.Count(n) })).filter_map(|i| unsafe { l.GetValueAtIndex(i) }.ok()).collect()
 }
-pub fn delete_cookies(v: &ICoreWebView2, l: &[ICoreWebView2Cookie]) { if let Ok(m) = v.cast::<ICoreWebView2_2>().and_then(|v| unsafe { v.CookieManager() }) { for c in l { let _ = unsafe { m.DeleteCookie(c) }; } } }
+pub fn delete_cookies(v: &ICoreWebView2, l: &[ICoreWebView2Cookie]) { if l.iter().any(|c| text(|p| unsafe { c.Domain(p) }).ends_with("google.com")) { accounts::clear() } if let Ok(m) = v.cast::<ICoreWebView2_2>().and_then(|v| unsafe { v.CookieManager() }) { for c in l { let _ = unsafe { m.DeleteCookie(c) }; } } }
 
 pub fn download_status(d: &Download) -> String {
     match d.state.as_str() { "done" => return shell::size(d.total as f64), "cancelled" => return "Cancelled".into(), "failed" => return d.error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "Didn't finish".into()), _ => {} }
@@ -117,6 +117,35 @@ impl Window {
         }) else { return };
         *own.borrow_mut() = Rc::downgrade(&p); let Some(e) = Edit::new(p.surface.hwnd(), "Bookmark name", 13.0, false) else { return }; e.set(&b.title); let q = Rc::downgrade(&p); *e.on_focus.borrow_mut() = Some(Rc::new(move |_| if let Some(p) = q.upgrade() { p.redraw() })); *e.on_key.borrow_mut() = Some(Rc::new(|k| { if k == VK_RETURN.0 { popup::close_all() } k == VK_RETURN.0 })); *me.borrow_mut() = Some(e.clone()); let typed = Rc::new(RefCell::new(b.title.clone()));
         let (t1, e1) = (typed.clone(), Rc::downgrade(&e)); *e.on_change.borrow_mut() = Some(Rc::new(move || if let Some(e) = e1.upgrade() { *t1.borrow_mut() = e.text() })); p.on_closed(move || { me.borrow_mut().take(); let name = typed.borrow().trim().to_string(); if !name.is_empty() && name != b.title && bookmarks::root().find(&b.id).is_some() { let _ = bookmarks::edit(&b.id, Some(&name), None); } }); p.show(); e.focus(); e.select_all();
+    }
+
+    // ---------- Google accounts ----------
+    pub fn show_accounts(self: &Rc<Self>) {
+        if self.minimized() || self.full() { return } let signed = Rc::new(Cell::new(false)); let s1 = signed.clone();
+        let Some(p) = self.panel("Google accounts", Place::Right, move |ui, w| {
+            let wide = 330.0; let p = ui.p; let all = accounts::all(); let go = |url: String| { let w = w.clone(); move || { popup::close_all(); w.open_tab(Some(&url), true, None); } };
+            ui.line("Google accounts", Rect::new(16.0, 14.0, 260.0, 20.0), font(14.0).bold(), p.text); ui.note("Google accounts", Rect::new(16.0, 14.0, 260.0, 20.0)); let mut y = 42.0;
+            for a in &all {
+                let r = Rect::new(8.0, y, wide - 16.0, 54.0); y += 56.0; let title = if a.name.is_empty() { &a.email } else { &a.name };
+                ui.row(Rect { w: r.w - 38.0, ..r }, false, El { tip: format!("Open Google as {}", a.email), hand: true, focusable: true, ..act(format!("as{}", a.email), format!("{title}, {}", a.email), go(accounts::address("https://www.google.com/", &a.email))) });
+                ui.avatar(a, Rect::new(r.x + 8.0, r.y + 10.0, 34.0, 34.0)); let t = Rect::new(r.x + 54.0, r.y + 8.0, r.w - 98.0, 20.0); ui.line(title, t, font(13.0), p.text); if !a.name.is_empty() { ui.line(&a.email, Rect { y: r.y + 27.0, h: 18.0, ..t }, font(12.0), p.text2); }
+                ui.icon_button(Rect::new(r.right() - 34.0, r.y + 11.0, 32.0, 32.0), "mail", 16.0, p.text, El { tip: "Open Gmail".into(), ..act(format!("mail{}", a.email), format!("Open Gmail as {}", a.email), go(accounts::address("https://mail.google.com/mail/", &a.email))) });
+            }
+            if all.is_empty() {
+                y += ui.para(if signed.get() { "You're signed in to Google. Open Google once and your account will show up here." } else { "Sign in once, and Gmail, YouTube and the rest of Google will know you. Your accounts will be listed here." }, 16.0, y, wide - 32.0, font(12.5).line(19.0), p.text2) + 14.0;
+                y += 32.0; let b = if signed.get() { act("open", "Open Google", go("https://www.google.com/".into())) } else { act("in", "Sign in to Google", go("https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.google.com%2F".into())) }; ui.text_button(16.0, y - 32.0, 32.0, true, b); y += 14.0;
+            } else {
+                ui.pen.fill(Rect::new(16.0, y + 5.0, wide - 32.0, 1.0), 0.0, p.line); y += 11.0;
+                for (icon, name, url) in [("user-plus", "Add another account", "https://accounts.google.com/AddSession?continue=https%3A%2F%2Fwww.google.com%2F"), ("settings", "Manage your Google account", "https://myaccount.google.com/"), ("log-out", "Sign out of all accounts", "https://accounts.google.com/Logout?continue=https%3A%2F%2Fwww.google.com%2F")] {
+                    let r = Rect::new(8.0, y, wide - 16.0, 34.0); y += 34.0; ui.row(r, false, El { hand: true, focusable: true, ..act(name, name, go(url.into())) }); ui.pen.icon(icon, Rect::new(r.x + 16.0, r.y, 17.0, r.h), 16.0, p.text2); ui.line(name, Rect::new(r.x + 54.0, r.y, r.w - 60.0, r.h), font(13.0), p.text);
+                }
+                y += 8.0;
+            }
+            y += ui.para("This list stays on this PC. Bookmarks and passwords don't sync with Chrome.", 16.0, y, wide - 32.0, font(11.5).line(17.0), p.text2); ui.want(wide, y + 14.0)
+        }) else { return }; p.show(); self.borrow_keys(Some(p.clone()));
+        // signed out some other way: the list mustn't outlast the sign-in
+        let Some(v) = self.active().and_then(|t| t.core()) else { return };
+        exec::spawn(async move { let on = cookies(&v, "https://accounts.google.com/").await.iter().any(|c| ["SID", "__Secure-1PSID"].contains(&text(|p| unsafe { c.Name(p) }).as_str())); s1.set(on); if !on { accounts::clear() } p.redraw() });
     }
 
     // ---------- downloads ----------

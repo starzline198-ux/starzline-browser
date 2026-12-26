@@ -1,5 +1,5 @@
 //! Starting up, the list of windows, and shutting down.
-use crate::core::{bookmarks, downloads, history, omnibox::resolve, paths::{self, log}, session::{self, SavedWindow}, settings, wide};
+use crate::core::{accounts, bookmarks, downloads, history, omnibox::resolve, paths::{self, log}, session::{self, SavedWindow}, settings, wide};
 use crate::engine::tab::{Prompt, Tab};
 use crate::ui::{popup, theme, window::Window};
 use crate::{events, exec};
@@ -38,11 +38,11 @@ pub fn main() -> i32 {
         if let Err(e) = OleInitialize(None) { log(format!("Windows components: {e}")) }
     }
     let ui = unsafe { GetCurrentThreadId() }; std::panic::set_hook(Box::new(move |i| { log(format!("Unhandled: {i}")); if unsafe { GetCurrentThreadId() } == ui { let _ = std::panic::catch_unwind(|| session::save(false)); } }));
-    exec::init(); settings::load(); bookmarks::load(); history::open(); downloads::load(); session::load(); theme::init(); events::listen(|e| for w in windows() { w.hear(e) });
+    exec::init(); settings::load(); bookmarks::load(); history::open(); downloads::load(); accounts::load(); session::load(); theme::init(); events::listen(|e| for w in windows() { w.hear(e) });
     open(private, &urls); listen(name); let _ = unsafe { RegisterApplicationRestart(w!("--restarted"), REGISTER_APPLICATION_RESTART_FLAGS(0)) }; run(); flush(); history::close(); 0
 }
 fn channel() -> String { let s = format!("{}{}", paths::data().to_string_lossy().to_lowercase(), std::env::var("USERNAME").unwrap_or_default()); let mut h = [0u8; 20]; let _ = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, s.as_bytes(), &mut h) }; format!("Starzline-{}", h[..10].iter().map(|b| format!("{b:02X}")).collect::<String>()) }
-fn flush() { settings::flush(); bookmarks::flush(); downloads::flush() }
+fn flush() { settings::flush(); bookmarks::flush(); downloads::flush(); accounts::flush() }
 
 fn run() { unsafe {
     let mut m = MSG::default();

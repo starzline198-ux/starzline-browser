@@ -1,7 +1,7 @@
 //! One tab: its page, its place in history, and putting it to sleep without losing anything.
 use super::com::{get, h, text, yes};
 use super::{bridge, env, measure, menu, pages};
-use crate::core::{Res, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::log, session::{self, NavEntry, SavedTab}, settings};
+use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::log, session::{self, NavEntry, SavedTab}, settings};
 use crate::exec::{self, later, post, spawn, within};
 use crate::ui::{dialogs, theme, window::Window};
 use serde_json::{Value, json};
@@ -228,6 +228,7 @@ impl Tab {
         if !ok && let Some(rest) = g.as_deref().and_then(|g| g.strip_prefix("https://")) && [COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE].contains(&status) {
             if let Some(c) = self.core() { let _ = unsafe { c.Navigate(&h(&format!("http://{rest}"))) }; } return // typed without a scheme, and the site has no https
         }
+        if ok { self.notice_account() }
         let y = self.restore_scroll.get();
         if ok && y > 0.0 { self.restore_scroll.set(0.0); if let Some(c) = self.core() { let _ = unsafe { c.ExecuteScript(&h(&format!("scrollTo({{top:{y:.0},behavior:'instant'}})")), None) }; } }
         self.notify(); session::changed();
@@ -364,6 +365,17 @@ impl Tab {
 
     // ---------- things pages ask for ----------
 
+    /// Keeps the list of Google accounts right, from the account button on Google's own pages.
+    fn notice_account(&self) {
+        let url = self.source(); if self.private || !accounts::shows_account(&url) { return } let me = self.rc();
+        spawn(async move { for wait in [900, 3500] {
+            crate::exec::sleep(wait).await; if me.closed.get() || me.state.get() != State::Live || host_of(&me.source()) != host_of(&url) { return }
+            let Ok(v) = me.eval(accounts::LOOK.into(), 3000).await else { continue };
+            if v["out"] == true { return accounts::clear() }
+            let Some(email) = v["email"].as_str() else { continue }; let at = accounts::picture_url(v["picture"].as_str().unwrap_or("")).filter(|u| !accounts::has_picture(email, u));
+            let pic = match at { Some(u) => me.fetch_icon(&u).await.map(|b| (b, u)), None => None }; return accounts::seen(email, v["name"].as_str().unwrap_or(""), pic)
+        } })
+    }
     async fn read_icon(self: &Rc<Self>) {
         let Some(v) = self.core().and_then(|c| c.cast::<ICoreWebView2_15>().ok()) else { return }; let url = self.source();
         let from = text(|p| unsafe { v.FaviconUri(p) }); if from.is_empty() { self.icon_from.take(); *self.icon.borrow_mut() = favicons::get(&url); return self.notify() }

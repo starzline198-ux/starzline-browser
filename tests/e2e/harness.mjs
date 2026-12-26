@@ -36,6 +36,10 @@ export async function site() {
     if (u.pathname === "/i.svg") { r.writeHead(200, { "content-type": "image/svg+xml" }); return r.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#e33"/></svg>'); }
     if (u.pathname === "/icon-svg") return page("Icon svg", "", `<link rel=icon sizes=16x16 href=/i16.png><link rel=icon type=image/svg+xml href=/i.svg>`);
     if (u.pathname === "/icon-png") return page("Icon png", "", `<link rel="shortcut icon" sizes=16x16 href=/i16.png><link rel=icon sizes=96x96 href=/i96.png><link rel=icon sizes=32x32 href=/i32.png>`);
+    if (u.pathname === "/face") return page("Face Lab", `<h1>Face Lab</h1><p>Upload a photo to get your score.</p><a href="/face/about">About</a> <a href="/face/logout">Log out</a><script src="/face/app.js"></script>`);
+    if (u.pathname === "/face/about") return page("About Face Lab", `<p>We measure faces.</p><a href="/face/method">How it works</a>`);
+    if (u.pathname === "/face/method") return page("Method", `<p>The harmony score is worked out from three ratios, each compared with its ideal.</p>`);
+    if (u.pathname === "/face/app.js") { r.writeHead(200, { "content-type": "text/javascript" }); return r.end("const a=1;function harmonyScore(r){return 100-40*Math.abs(r.jaw-1.35)-25*Math.abs(r.eyes-0.46)}"); }
     if (u.pathname === "/ok.js") { r.writeHead(200, { "content-type": "text/javascript" }); return r.end("1"); }
     if (u.pathname === "/long") return page("Long page", [...Array(200)].map((_, i) => `<p>Line ${i}</p>`).join(""));
     page("Page " + (u.pathname.slice(1) || "home"), `<h1>${u.pathname}</h1><a id=n href="/two">two</a> <a id=d href="/file.bin">file</a> <a id=sd href="/slow.bin">slow</a><input id=t>`);

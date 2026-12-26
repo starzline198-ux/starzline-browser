@@ -72,7 +72,7 @@ pub async fn controller(window: HWND, private: bool, ours: bool) -> Result<(ICor
     }
     let c = ask!(CreateCoreWebView2ControllerCompletedHandler, |cb| e.CreateCoreWebView2ControllerWithOptions(window, &o, &cb))?.ok_or(windows::core::Error::from(E_ABORT))?;
     let v = unsafe { c.CoreWebView2()? }; let p = profile(&v)?;
-    if READY.with(|r| r.borrow_mut().insert(private)) { apply_settings(&p, private); if !private { spawn(shield::sync(p)) } }
+    if READY.with(|r| r.borrow_mut().insert(private)) { apply_settings(&p, private); if !private { spawn(async move { shield::sync(p.clone()).await; super::extensions::refresh(&p).await }) } }
     if !private && !ours { within(3000, shield::settled()).await; }
     Ok((c, v))
 }

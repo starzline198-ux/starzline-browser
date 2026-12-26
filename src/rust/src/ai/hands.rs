@@ -17,7 +17,11 @@ pub async fn settle(t: &Rc<Tab>, grace: u32) {
     while Instant::now() < end { if t.eval(CALM.into(), 2500).await == Ok(Value::Bool(true)) { return } sleep(60).await }
 }
 async fn ensure(t: &Rc<Tab>) -> Res<()> { t.eval(format!("globalThis.__sz||({SCRIPT})"), 5000).await.map(|_| ()) }
-pub async fn read(t: &Rc<Tab>) -> Res<Value> { ensure(t).await?; t.eval("__sz.read()".into(), 8000).await }
+pub async fn read(t: &Rc<Tab>, most: usize) -> Res<Value> { ensure(t).await?; t.eval(format!("__sz.read({most})"), 8000).await }
+/// Where these words are on the page that's open.
+pub async fn find_here(t: &Rc<Tab>, words: &str) -> Res<Value> { ensure(t).await?; t.eval(format!("__sz.here({})", json!(words)), 6000).await }
+/// Where these words are on the other pages of the same site, and in its scripts.
+pub async fn find_on_site(t: &Rc<Tab>, words: &str) -> Res<Value> { ensure(t).await?; t.eval(format!("__sz.site({})", json!(words)), 24000).await }
 pub async fn locate(t: &Rc<Tab>, n: i64) -> Res<Value> { ensure(t).await?; let e = t.eval(format!("__sz.locate({n})"), 5000).await?; if e.is_null() { Err(format!("Element {n} is gone. Read the page again.")) } else { Ok(e) } }
 /// Glides the cursor to a point. The page shows where Orb is about to act before it acts.
 async fn glide(t: &Rc<Tab>, e: &Value) -> Res<()> { t.eval(format!("__sz.glide({:.2},{:.2})", e["x"].as_f64().unwrap_or(0.0), e["y"].as_f64().unwrap_or(0.0)), 5000).await.map(|_| ()) }

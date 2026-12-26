@@ -73,7 +73,7 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("searchEngine", &["google", "bing", "duckduckgo", "brave", "ecosia", "custom"]),
     ("memoryMode", &["balanced", "maximum"]),
     ("tracking", &["off", "basic", "balanced", "strict"]),
-    ("aiProvider", &["openrouter", "freellmapi", "ollama", "custom"]),
+    ("aiProvider", &["openrouter", "gemini", "freellmapi", "ollama", "custom"]),
 ];
 
 pub fn load() { FILE.set(Some(JsonFile::open(paths::file("settings.json"), 800))); }

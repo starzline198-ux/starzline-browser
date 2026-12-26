@@ -2,9 +2,12 @@
 //! so the browser it came from isn't touched and can be uninstalled. The engine runs them.
 use super::com::{text, yes};
 use super::shield;
+use crate::events::{Event, fire};
 use crate::core::{Res, favicons, paths, say, shell};
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 
 /// Parts of Chrome itself that happen to be extensions. They only work there.
@@ -92,6 +95,21 @@ fn note<'a>(m: &'a Map<String, Value>, id: &str, k: &str) -> &'a str { match m.g
 /// The address of an extension's pop-up or settings page, if it has one.
 pub fn page(id: &str, which: &str) -> Option<String> { let m = notes(); let p = note(&m, id, which); (is_id(id) && !p.is_empty()).then(|| format!("chrome-extension://{id}/{}", p.trim_start_matches('/'))) }
 
+/// What the toolbar shows about each one.
+#[derive(Clone)]
+pub struct Item { pub id: String, pub name: String, pub on: bool, pub popup: bool, pub options: bool, pub pinned: bool, pub icon: Option<Rc<favicons::Picture>> }
+thread_local! { static ITEMS: RefCell<Vec<Item>> = const { RefCell::new(vec![]) }; }
+pub fn installed() -> Vec<Item> { ITEMS.with(|i| i.borrow().clone()) }
+/// Asks the engine what's there and tells the toolbar.
+pub async fn refresh(p: &ICoreWebView2Profile) {
+    let m = notes(); let Ok(l) = shield::extensions(p).await else { return };
+    let l = l.iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| x.1 != shield::NAME && !x.1.starts_with("Microsoft")).map(|(id, name, on)| {
+        let f = Found::read(Path::new(note(&m, &id, "dir")), &id).ok(); let icon = f.as_ref().and_then(Found::icon).and_then(|p| std::fs::read(p).ok()).and_then(|b| favicons::decode(&b, 48)).map(Rc::new);
+        Item { name: f.map_or(name, |f| f.name), on, popup: !note(&m, &id, "popup").is_empty(), options: !note(&m, &id, "options").is_empty(), pinned: m.get(&id).is_some_and(|v| v["pin"] == true), icon, id }
+    }).collect(); ITEMS.set(l); fire(Event::Setting("extensions".into()))
+}
+pub fn pin(id: &str, on: bool) { let mut m = notes(); if let Some(v) = m.get_mut(id) && v.is_object() { v["pin"] = on.into(); let _ = save_notes(m); } ITEMS.with(|i| for x in i.borrow_mut().iter_mut().filter(|x| x.id == id) { x.pinned = on }) }
+
 /// Adds a copy of an extension. Slow parts run on another thread.
 pub async fn add(p: &ICoreWebView2Profile, f: Found) -> Res<()> {
     if f.too_old() { return Err("It's an older kind of extension that Chromium browsers no longer run".into()) }
@@ -99,7 +117,7 @@ pub async fn add(p: &ICoreWebView2Profile, f: Found) -> Res<()> {
     crate::exec::background(move || { std::fs::create_dir_all(home()).map_err(say)?; copy(&f1, &to) }).await.ok_or("It couldn't be copied")??;
     let x = match shield::add(p, &dir.to_string_lossy()).await { Ok(Some(x)) => x, Ok(None) => return Err("The engine didn't accept it".into()), Err(e) => { let _ = std::fs::remove_dir_all(&dir); return Err(format!("The engine didn't accept it: {}", e.message())) } };
     let m = &f.manifest; let action = if m["action"].is_object() { &m["action"] } else { &m["browser_action"] }; let options = m["options_ui"]["page"].as_str().or_else(|| m["options_page"].as_str()).unwrap_or("");
-    let mut all = notes(); all.insert(text(|t| unsafe { x.Id(t) }), json!({"popup": action["default_popup"].as_str().unwrap_or(""), "options": options, "dir": dir.to_string_lossy(), "version": f.version, "name": f.name})); save_notes(all)
+    let mut all = notes(); all.insert(text(|t| unsafe { x.Id(t) }), json!({"popup": action["default_popup"].as_str().unwrap_or(""), "options": options, "dir": dir.to_string_lossy(), "version": f.version, "name": f.name})); save_notes(all)?; refresh(p).await; Ok(())
 }
 pub async fn list(p: &ICoreWebView2Profile) -> Res<Value> {
     let m = notes(); let l = shield::extensions(p).await.map_err(|e| e.message())?.into_iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| x.1 != shield::NAME && !x.1.starts_with("Microsoft"));
@@ -108,7 +126,7 @@ pub async fn list(p: &ICoreWebView2Profile) -> Res<Value> {
 /// Removes an extension, its data, and our copy of it. A folder someone added before we kept copies is left alone.
 pub async fn remove(p: &ICoreWebView2Profile, id: &str) -> Res<()> {
     for x in shield::extensions(p).await.map_err(|e| e.message())? { if text(|t| unsafe { x.Id(t) }) == id { shield::remove(&x).await.map_err(|e| e.message())? } }
-    let mut m = notes(); let dir = PathBuf::from(note(&m, id, "dir")); if dir.parent() == Some(home().as_path()) { let _ = std::fs::remove_dir_all(&dir); } m.shift_remove(id); save_notes(m)
+    let mut m = notes(); let dir = PathBuf::from(note(&m, id, "dir")); if dir.parent() == Some(home().as_path()) { let _ = std::fs::remove_dir_all(&dir); } m.shift_remove(id); save_notes(m)?; refresh(p).await; Ok(())
 }
 
 // ---------- a downloaded file ----------

@@ -19,7 +19,13 @@ test("the copy works and the original isn't touched", async () => {
   const l = await exts(); assert.deepEqual(l.map(x => [x.name, x.version, x.on, x.popup, x.options]), [["Night Pages", "2.0", true, true, true]]); assert.equal(l[0].access[0], "Read and change everything on every website you visit");
   b.open(s.url("/one")); const p = await b.page("/one"); await until(() => p.evaluate(() => document.documentElement.dataset.night === "on"), "the extension to run"); assert.ok(existsSync(join(night, "_metadata/verified_contents.json"))); assert.deepEqual(readdirSync(join(b.dir, "Extensions")).length, 1);
 });
-test("what a pop-up in a tab can see", async () => { const l = await exts(); await b.call(n, "extensions.open", { id: l[0].id }); const p = await b.page("chrome-extension://"); await sleep(700); console.log(await p.textContent("#p")); });
+test("the puzzle button opens a pop-up that knows which page is in front", async () => {
+  b.open(s.url("/two"), s.url("/one?front")); await b.page("/one?front"); await sleep(600); await b.click("Extensions"); await until(() => b.ui("has", { name: "Night Pages" }), "the list"); await b.click("Night Pages"); const p = await b.page("chrome-extension://"); await until(async () => (await p.textContent("#p")).startsWith("{"), "the pop-up to load"); const saw = JSON.parse(await p.textContent("#p")); assert.match(saw.current, /\/one\?front$/); assert.match(saw.focused, /\/one\?front$/);
+  await sleep(700); const size = await p.evaluate(() => [innerWidth, innerHeight]); assert.ok(size[0] >= 220 && size[0] < 300 && size[1] >= 120 && size[1] < 200, "size " + size); await b.shot(join(b.dir, "popup.png")).catch(() => {}); await p.evaluate(() => setTimeout(() => window.close(), 50)); await until(() => !b.pages().some(x => x.url().startsWith("chrome-extension://")), "closed itself");
+});
+test("pinned extensions sit in the toolbar", async () => {
+  await b.click("Extensions"); await until(() => b.ui("has", { name: "Pin Night Pages" }), "pin"); await b.click("Pin Night Pages"); await until(() => b.ui("has", { name: "Unpin Night Pages" }), "pinned"); await b.ui("keys", { keys: "esc" }); await until(async () => !(await b.ui("has", { name: "Manage extensions" })), "closed"); assert.ok(await b.ui("has", { name: "Night Pages" }));
+});
 test("can be turned off and removed", async () => {
   const [x] = await exts(); await b.call(n, "extensions.toggle", { id: x.id, on: false }); assert.equal((await exts())[0].on, false); await b.call(n, "extensions.remove", { id: x.id }); assert.deepEqual(await exts(), []); assert.deepEqual(readdirSync(join(b.dir, "Extensions")), []); assert.ok(existsSync(join(night, "manifest.json")));
 });

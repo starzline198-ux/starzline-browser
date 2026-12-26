@@ -20,8 +20,11 @@ use windows::core::PCWSTR;
 
 #[derive(Clone, Copy)]
 pub struct Provider { pub id: &'static str, pub name: &'static str, pub url: &'static str, pub model: &'static str, pub needs_key: bool }
+/// OpenRouter's free models, best first. It moves down the list when one is busy. The last picks any free model, which can be a weak one.
+const BEST: [&str; 3] = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"];
 pub const PROVIDERS: &[Provider] = &[
-    Provider { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: "openrouter/free", needs_key: true }, Provider { id: "freellmapi", name: "FreeLLMAPI on this PC", url: "http://localhost:3001/v1", model: "auto", needs_key: true },
+    Provider { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: BEST[0], needs_key: true }, Provider { id: "freellmapi", name: "FreeLLMAPI on this PC", url: "http://localhost:3001/v1", model: "auto", needs_key: true },
+    Provider { id: "gemini", name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-helium", needs_key: true },
     Provider { id: "ollama", name: "Ollama on this PC", url: "http://localhost:11434/v1", model: "qwen3:4b", needs_key: false }, Provider { id: "custom", name: "Custom", url: "", model: "", needs_key: false },
 ];
 /// Set to stop work that is under way. Seen from every thread.
@@ -32,6 +35,8 @@ pub const STOPPED: &str = "\u{0}stopped";
 
 pub fn provider() -> Provider { let s = settings::cur(); *PROVIDERS.iter().find(|p| p.id == s.ai_provider).unwrap_or(&PROVIDERS[0]) }
 pub fn base_url() -> String { let p = provider(); let s = settings::cur(); (if s.ai_base_url.trim().is_empty() || p.id == "openrouter" { p.url } else { s.ai_base_url.trim() }).trim_end_matches('/').into() }
+/// Small models that run on this PC are given less to read at a time.
+pub fn roomy() -> bool { provider().id != "ollama" }
 pub fn model() -> String { let s = settings::cur(); let m = s.ai_model.trim(); if m.is_empty() { provider().model.into() } else { m.into() } }
 fn key_file() -> PathBuf { paths::file(&format!("orb-{}.key", provider().id)) }
 pub fn has_key() -> bool { key_file().exists() }
@@ -76,7 +81,7 @@ impl Answer {
         let Some(d) = line.trim().strip_prefix("data:").map(str::trim) else { return false }; let Ok(j) = serde_json::from_str::<Value>(d) else { return false }; if j["error"].is_object() { self.failed = Some((j["error"]["code"].as_u64().unwrap_or(500) as u32, d.into())); return false } let delta = &j["choices"][0]["delta"]; let mut grew = false;
         if let Some(s) = delta["content"].as_str().filter(|s| !s.is_empty()) { self.text += s; grew = true }
         for c in delta["tool_calls"].as_array().into_iter().flatten() {
-            let i = c["index"].as_u64().unwrap_or(self.calls.len() as u64); let call = self.calls.entry(i).or_insert_with(|| json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}})); if let Some(id) = c["id"].as_str().filter(|s| !s.is_empty()) { call["id"] = id.into() }
+            let i = c["index"].as_u64().unwrap_or(self.calls.len() as u64); let call = self.calls.entry(i).or_insert_with(|| json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}})); if let Some(id) = c["id"].as_str().filter(|s| !s.is_empty()) { call["id"] = id.into() } if !c["extra_content"].is_null() { call["extra_content"] = c["extra_content"].clone() } // Gemini wants this back untouched
             for k in ["name", "arguments"] { if let Some(more) = c["function"][k].as_str() { let s = format!("{}{more}", call["function"][k].as_str().unwrap_or("")); call["function"][k] = s.into() } }
         } grew
     }
@@ -85,7 +90,7 @@ impl Answer {
 
 /// Sends the conversation and streams words back. Returns the finished message, with any tools it wants used.
 pub async fn chat(messages: Value, tools: Value, on_text: Rc<dyn Fn(&str)>, stop: &Stop) -> Res<Value> {
-    let mut body = json!({"model": model(), "messages": messages, "tools": tools, "stream": true}); if provider().id == "openrouter" { body["provider"] = json!({"sort": "throughput"}); body["reasoning"] = json!({"effort": "low"}) } // ask for the fastest host, and less thinking aloud
+    let mut body = json!({"model": model(), "messages": messages, "tools": tools, "stream": true}); if provider().id == "openrouter" { if model() == BEST[0] { body["models"] = json!(BEST) } body["provider"] = json!({"sort": "throughput"}); body["reasoning"] = json!({"effort": "low"}) } // ask for the fastest host, and less thinking aloud
     let c = call("/chat/completions", Some(body))?; thread_local! { static SHOW: RefCell<Option<Rc<dyn Fn(&str)>>> = const { RefCell::new(None) }; } SHOW.with(|s| *s.borrow_mut() = Some(on_text)); let s = stop.clone();
     let work = background(move || {
         let mut a = Answer::default(); let mut rest = vec![]; let mut raw = vec![]; let mut last = Instant::now() - Duration::from_secs(1);
@@ -100,7 +105,7 @@ pub async fn chat(messages: Value, tools: Value, on_text: Rc<dyn Fn(&str)>, stop
 pub async fn models() -> Res<Vec<String>> {
     let c = call("/models", None)?; let r = background(move || { let mut b = vec![]; run(&c, |p| { b.extend_from_slice(p); b.len() < 32 << 20 }).map(|code| (code, b)) }).await; let Some(Ok((code, b))) = r else { return Err(unreachable()) }; if !(200..300).contains(&code) { return Err(explain(code, "")) } let v: Value = serde_json::from_slice(&b).map_err(|_| "The provider's answer didn't make sense.")?; let open = provider().id == "openrouter";
     // only models that are free right now and can use tools
-    let mut l: Vec<String> = v["data"].as_array().into_iter().flatten().filter(|m| !open || m["pricing"]["prompt"] == "0" && m["pricing"]["completion"] == "0" && m["supported_parameters"].as_array().is_some_and(|p| p.iter().any(|x| x == "tools"))).filter_map(|m| m["id"].as_str().map(String::from)).collect(); if open { l.sort_by_key(|x| (x != "openrouter/free", x.clone())) } Ok(l)
+    let mut l: Vec<String> = v["data"].as_array().into_iter().flatten().filter(|m| !open || m["pricing"]["prompt"] == "0" && m["pricing"]["completion"] == "0" && m["supported_parameters"].as_array().is_some_and(|p| p.iter().any(|x| x == "tools"))).filter_map(|m| m["id"].as_str().map(String::from)).collect(); if open { l.sort_by_key(|x| (BEST.iter().position(|b| b == x).unwrap_or(BEST.len()), x.clone())) } Ok(l)
 }
 /// A local model stays in memory for minutes after use. Ask Ollama to drop it as soon as the panel closes.
 pub fn release_local_model() { if provider().id != "ollama" { return } let Ok(u) = Url::parse(&base_url()) else { return }; let (url, body) = (format!("{}/api/generate", u.origin().ascii_serialization()), json!({"model": model(), "keep_alive": 0}).to_string()); std::thread::spawn(move || { let _ = http::send(&Request { method: "POST", url: &url, headers: &[("Content-Type", "application/json")], body: body.as_bytes(), timeout: 5000 }, |_| true); }); }

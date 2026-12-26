@@ -100,7 +100,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "extensions.add" => { let r = match CHOSEN.take() { Some(x) if a["yes"] == true => extensions::add(&profile()?, x).await, _ => Ok(()) }; let _ = exec::background(extensions::tidy).await; r?; Value::Null }
         "extensions.found" => found_in(s(&a["source"])).await.iter().map(extensions::Found::json).collect(),
         "extensions.bring" => { let Some(x) = found_in(s(&a["source"])).await.into_iter().find(|x| x.id == s(&a["id"])) else { return oops("It's no longer there") }; extensions::add(&profile()?, x).await?; Value::Null }
-        "extensions.toggle" => { for x in shield::extensions(&profile()?).await.map_err(|e| e.message())? { if text(|p| unsafe { x.Id(p) }) == s(&a["id"]) { let on = a["on"] == true; ask!(done BrowserExtensionEnableCompletedHandler, |cb| x.Enable(on, &cb)).map_err(|e| e.message())? } } Value::Null }
+        "extensions.toggle" => { for x in shield::extensions(&profile()?).await.map_err(|e| e.message())? { if text(|p| unsafe { x.Id(p) }) == s(&a["id"]) { let on = a["on"] == true; ask!(done BrowserExtensionEnableCompletedHandler, |cb| x.Enable(on, &cb)).map_err(|e| e.message())? } } extensions::refresh(&profile()?).await; Value::Null }
         "extensions.remove" => { extensions::remove(&profile()?, s(&a["id"])).await?; Value::Null }
         "extensions.open" => { if let Some(u) = extensions::page(s(&a["id"]), if a["options"] == true { "options" } else { "popup" }) { w.open_tab(Some(&u), true, Some(t)); } Value::Null }
         // moving in from another browser

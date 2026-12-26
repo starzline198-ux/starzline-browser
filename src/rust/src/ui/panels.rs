@@ -36,11 +36,11 @@ pub fn download_status(d: &Download) -> String {
 }
 
 impl Window {
-    fn panel(self: &Rc<Self>, from: &str, place: Place, draw: impl Fn(&mut Ui, &Rc<Window>) + 'static) -> Option<Rc<Popup>> {
+    pub fn panel(self: &Rc<Self>, from: &str, place: Place, draw: impl Fn(&mut Ui, &Rc<Window>) + 'static) -> Option<Rc<Popup>> {
         popup::close_all(); let at = self.surface().el(from).map(|e| e.rect).unwrap_or(self.address.rect()); let me = Rc::downgrade(self); Popup::open(self.hwnd(), self.private, Kind::Panel, place, self.surface().to_screen(at), (self.hwnd(), from), move |ui| if let Some(w) = me.upgrade() { draw(ui, &w) })
     }
     /// Menus need the keyboard, so it's borrowed from the page and given back afterwards.
-    fn borrow_keys(self: &Rc<Self>, p: Option<Rc<Popup>>) { if let Some(p) = p { let was = self.web_focus.get(); self.take_focus(); let me = Rc::downgrade(self); p.on_closed(move || if was && let Some(w) = me.upgrade() && !w.address.focused() { exec::post(move || if input::focused().is_none() { w.focus_page() }) }) } }
+    pub fn borrow_keys(self: &Rc<Self>, p: Option<Rc<Popup>>) { if let Some(p) = p { let was = self.web_focus.get(); self.take_focus(); let me = Rc::downgrade(self); p.on_closed(move || if was && let Some(w) = me.upgrade() && !w.address.focused() { exec::post(move || if input::focused().is_none() { w.focus_page() }) }) } }
 
     pub fn show_main_menu(self: &Rc<Self>) {
         let c = |t: &str, icon: &'static str, id: &'static str| { let w = self.clone(); item(icon, t, &keys_for(id), move || w.run(id)) }; let page = |t: &str, icon: &'static str, p: &'static str| { let w = self.clone(); item(icon, t, "", move || w.open_internal(p)) }; let (w1, w2) = (self.clone(), self.clone());

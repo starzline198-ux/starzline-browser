@@ -31,6 +31,11 @@ test("checks the open page first even when the question doesn't name it, and sti
   assert.match(heard[from].messages[0].content, /# Where to look, in this order/);
   await idle(); from = heard.length; script = [["web_search", { query: "weather" }], "Sunny."]; await ask("search the web for the weather"); await until(() => heard.length === from + 2, "the search"); assert.doesNotMatch(heard[from + 1].messages.at(-1).content, /^Not searched/);
 });
+test("folds its steps, and offers to copy or ask again when it's done", async () => {
+  await idle(); await b.click("New chat"); assert.ok(await has("Summarise this page"), "suggestions"); script = [["read_page"], ["find_on_page", { words: "lamp" }], "| Lamp | Price | Stock |\n|---|---|---|\n| Desk | $30 | 4 |"]; await ask("list them"); await until(() => has("Copy reply"), "the reply");
+  assert.ok(!await has("Reading 127.0.0.1"), "steps shown before being opened"); await b.click("Took 2 steps. Show steps"); await until(() => has("Reading 127.0.0.1"), "steps opened"); await b.click("Took 2 steps. Hide steps"); await until(() => has("Took 2 steps. Show steps"), "steps closed");
+  const from = heard.length; script = ["Same again."]; await b.click("Ask again"); await until(() => heard.length === from + 1, "asked again"); assert.match(last(), /list them$/); await idle();
+});
 test("remembers what was asked when a request fails", async () => {
   await idle(); const from = heard.length; broken = 1; await ask("remember the number 4817"); await until(() => has("overloaded"), "the error").catch(() => {}); await idle(); script = ["4817."]; await ask("which number was it"); await until(() => heard.length >= from + 2, "second request"); const m = heard.at(-1).messages.map(x => x.content).join("\n"); assert.match(m, /remember the number 4817/); assert.match(m, /interrupted/);
 });

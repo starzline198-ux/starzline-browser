@@ -58,6 +58,8 @@ pub fn layout(s: &str, f: Font, width: f32, wrap: bool, align: Align) -> Text { 
 impl Text {
     pub fn size(&self) -> (f32, f32) { let mut m = DWRITE_TEXT_METRICS::default(); let _ = unsafe { self.0.GetMetrics(&mut m) }; (m.widthIncludingTrailingWhitespace.min(m.layoutWidth.max(1.0)).ceil(), m.height.ceil()) }
     pub fn embolden(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
+    /// A book-like face for greetings. Every copy of Windows has it.
+    pub fn serif(&self, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Georgia"), DWRITE_TEXT_RANGE { startPosition: 0, length: len }) }; }
     pub fn mono(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Consolas"), DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
     /// Where a run of characters ends up, one box per line.
     pub fn boxes(&self, at: u32, len: u32) -> Vec<Rect> { unsafe { let mut n = 0; let _ = self.0.HitTestTextRange(at, len, 0.0, 0.0, None, &mut n); let mut m = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize]; if self.0.HitTestTextRange(at, len, 0.0, 0.0, Some(&mut m), &mut n).is_err() { return vec![] } m.iter().map(|m| Rect::new(m.left, m.top, m.width, m.height)).collect() } }

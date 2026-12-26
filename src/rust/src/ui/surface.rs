@@ -240,6 +240,10 @@ impl Ui<'_> {
         self.pen.fill(r, 8.0, if down { self.p.press } else { self.p.hover.fade(k) }); if !icon.is_empty() { self.pen.icon(icon, r, size, c.fade(if e.off { 0.32 } else { 1.0 })) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
     }
     /// A plain button with words. Returns its width, which depends on them.
+    /// A filled circle with an icon in it.
+    pub fn round_button(&mut self, r: Rect, icon: &'static str, size: f32, back: Color, c: Color, e: El) {
+        let id = e.id.clone(); let k = r.w / 2.0; self.pen.fill(r, k, back); if self.is_hot(&id) { self.pen.fill(r, k, c.fade(if self.is_down(&id) { 0.2 } else { 0.1 })) } self.ring(&id, r, k); self.pen.icon(icon, r, size, c); self.add(El { rect: r, focusable: true, ..e })
+    }
     pub fn text_button(&mut self, x: f32, y: f32, h: f32, main: bool, e: El) -> f32 { let w = button_width(&e.name, main); self.wide_button(Rect::new(x, y, w, h), main, false, e); w }
     pub fn wide_button(&mut self, r: Rect, main: bool, left: bool, e: El) {
         let id = e.id.clone(); let hot = self.is_hot(&id) && !e.off; let k = if e.off { 0.45 } else { 1.0 }; let f = if main { font(12.5).bold() } else { font(12.5) }; self.pen.fill(r, 8.0, if main { self.p.accent } else { self.p.hover }.fade(k)); if hot { self.pen.fill(r, 8.0, self.p.hover) } if self.is_down(&id) { self.pen.fill(r, 8.0, self.p.hover) }

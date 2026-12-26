@@ -3,7 +3,7 @@
 #ifndef Version
   #define Version "1.0.0"
 #endif
-#define Bin "..\src\Starzline\bin\Release"
+#define Bin "..\src\rust\target\release"
 [Setup]
 AppId={{7C1B7B1E-52B0-4F0E-9A53-5E1D3E0B6A21}
 AppName=Starzline Browser
@@ -36,12 +36,15 @@ Name: desktop; Description: "Put a shortcut on the desktop"
 
 [Files]
 Source: "{#Bin}\Starzline.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\Starzline.exe.config"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\Microsoft.Web.WebView2.Core.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Bin}\Newtonsoft.Json.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\shield\*"; DestDir: "{app}\shield"; Flags: ignoreversion recursesubdirs
 Source: "..\THIRD-PARTY.md"; DestDir: "{app}"; DestName: "Licences.txt"; Flags: ignoreversion
+
+; files the first version (C#) needed and this one doesn't
+[InstallDelete]
+Type: files; Name: "{app}\Starzline.exe.config"
+Type: files; Name: "{app}\Microsoft.Web.WebView2.Core.dll"
+Type: files; Name: "{app}\Newtonsoft.Json.dll"
 
 [Icons]
 Name: "{autoprograms}\Starzline"; Filename: "{app}\Starzline.exe"; AppUserModelID: "Starzline.Browser"

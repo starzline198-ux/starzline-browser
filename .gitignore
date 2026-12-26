@@ -6,3 +6,4 @@ dist/
 out/
 *.user
 bench/results/tmp/
+target/

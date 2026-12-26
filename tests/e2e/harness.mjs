@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const EXE = process.env.STARZLINE_EXE ?? join(here, "../../src/Starzline/bin/Release/Starzline.exe");
+export const EXE = process.env.STARZLINE_EXE ?? join(here, "../../src/rust/target/release/Starzline.exe");
 const DESK = join(tmpdir(), "starzline-desk.exe"), desk = "StarzlineTests" + process.pid;
 try { execFileSync("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", ["/nologo", "/out:" + DESK, join(here, "Desk.cs").replaceAll("/", "\\")], { stdio: "ignore" }); } catch { if (!existsSync(DESK)) throw new Error("couldn't build the test launcher"); }
 const hidden = (pidFile, cmd, args, o) => process.env.VISIBLE ? spawn(cmd, args, o) : spawn(DESK, [desk, pidFile, cmd, ...args], o);

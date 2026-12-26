@@ -1,0 +1,107 @@
+//! Starting up, the list of windows, and shutting down.
+use crate::core::{bookmarks, downloads, history, omnibox::resolve, paths::{self, log}, session::{self, SavedWindow}, settings, wide};
+use crate::engine::tab::{Prompt, Tab};
+use crate::ui::{popup, theme, window::Window};
+use crate::{events, exec};
+use std::cell::{Cell, RefCell};
+use std::io::Write;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+use windows::Win32::Foundation::*;
+use windows::Win32::Security::Authorization::*;
+use windows::Win32::Security::Cryptography::{BCRYPT_SHA1_ALG_HANDLE, BCryptHash};
+use windows::Win32::Security::*;
+use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Recovery::{REGISTER_APPLICATION_RESTART_FLAGS, RegisterApplicationRestart};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+thread_local! { static WINDOWS: RefCell<Vec<Rc<Window>>> = const { RefCell::new(vec![]) }; static LAST: RefCell<Weak<Window>> = const { RefCell::new(Weak::new()) }; static QUITTING: Cell<bool> = const { Cell::new(false) }; }
+pub fn windows() -> Vec<Rc<Window>> { WINDOWS.with(|w| w.borrow().clone()) }
+pub fn count() -> usize { WINDOWS.with(|w| w.borrow().len()) }
+pub fn all_tabs() -> Vec<Rc<Tab>> { windows().iter().flat_map(|w| w.tabs.borrow().clone()).collect() }
+pub fn set_last(w: &Rc<Window>) { LAST.with(|l| *l.borrow_mut() = Rc::downgrade(w)) }
+
+pub fn main() -> i32 {
+    let (mut dir, mut private, mut urls) = (None, false, vec![]);
+    for a in std::env::args().skip(1) { if let Some(d) = a.strip_prefix("--data-dir=") { dir = Some(d.trim_matches('"').to_string()) } else if a == "--private" { private = true } else if !a.starts_with("--") { urls.push(a) } }
+    if let Err(e) = paths::init(dir.as_deref()) { unsafe { MessageBoxW(None, &HSTRING::from(format!("Starzline couldn't use its folder: {e}")), w!("Starzline"), MB_OK | MB_ICONERROR); } return 1 } let name = channel();
+    unsafe {
+        // one running copy per profile: links opened from other programs are handed to it
+        let Ok(m) = CreateMutexW(None, true, &HSTRING::from(format!("Local\\{name}"))) else { return 1 }; if GetLastError() == ERROR_ALREADY_EXISTS { if forward(&name, private, &urls) { return 0 } WaitForSingleObject(m, 8000); } let _ = SetCurrentProcessExplicitAppUserModelID(w!("Starzline.Browser")); let _named = CreateMutexW(None, false, w!("StarzlineBrowserRunning")); // the name the installer looks for
+        if let Err(e) = OleInitialize(None) { log(format!("Windows components: {e}")) }
+    }
+    let ui = unsafe { GetCurrentThreadId() }; std::panic::set_hook(Box::new(move |i| { log(format!("Unhandled: {i}")); if unsafe { GetCurrentThreadId() } == ui { let _ = std::panic::catch_unwind(|| session::save(false)); } }));
+    exec::init(); settings::load(); bookmarks::load(); history::open(); downloads::load(); session::load(); theme::init(); events::listen(|e| for w in windows() { w.hear(e) });
+    open(private, &urls); listen(name); let _ = unsafe { RegisterApplicationRestart(w!("--restarted"), REGISTER_APPLICATION_RESTART_FLAGS(0)) }; run(); flush(); history::close(); 0
+}
+fn channel() -> String { let s = format!("{}{}", paths::data().to_string_lossy().to_lowercase(), std::env::var("USERNAME").unwrap_or_default()); let mut h = [0u8; 20]; let _ = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, s.as_bytes(), &mut h) }; format!("Starzline-{}", h[..10].iter().map(|b| format!("{b:02X}")).collect::<String>()) }
+fn flush() { settings::flush(); bookmarks::flush(); downloads::flush() }
+
+fn run() { unsafe {
+    let mut m = MSG::default();
+    while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+        if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) && exec::guard(|| key(m.hwnd, m.wParam.0 as u16)).unwrap_or(false) { continue } let _ = TranslateMessage(&m); DispatchMessageW(&m);
+    }
+} }
+/// Shortcuts come before whatever control has the keyboard. Pages report theirs separately.
+fn key(h: HWND, k: u16) -> bool { if popup::key(k) { return true } let root = unsafe { GetAncestor(h, GA_ROOTOWNER) }; windows().iter().find(|w| w.hwnd() == root).is_some_and(|w| w.key(k)) }
+
+fn open(private: bool, urls: &[String]) {
+    let url = |u: &String| resolve(u, false).url; if private { open_window(true, urls.first().map(url).as_deref()); return } let (done, startup) = { let s = settings::cur(); (s.welcome_done, s.startup.clone()) }; let prev = session::previous(); let had: Vec<_> = prev.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
+    if !done { if let Some(w) = open_window(false, Some("starzline://welcome/")) { for u in urls { w.open_tab(Some(&url(u)), false, None); } } return }
+    if !had.is_empty() && startup == "restore" { for s in &had { restore(s) } if let Some(w) = windows().first() { for u in urls { w.open_tab(Some(&url(u)), true, None); } } return }
+    let first = urls.first().map(url); let Some(w) = open_window(false, first.as_deref().or(if startup == "home" { None } else { Some("starzline://newtab/") })) else { return }; for u in urls.iter().skip(1) { w.open_tab(Some(&url(u)), false, None); }
+    if !had.is_empty() && !prev.clean && let Some(t) = w.active() { t.ask(Prompt { icon: "history", text: "Starzline didn't close properly last time.".into(), stays: true, buttons: vec![("Restore tabs", Rc::new(move || for s in &had { restore(s) }), true)], dismissed: None }) }
+}
+fn restore(s: &SavedWindow) { let Some(w) = create(false) else { return }; for t in &s.tabs { w.open_saved(t, None, false); } let l = w.tabs.borrow().clone(); if let Some(t) = l.get((s.active.max(0) as usize).min(l.len().saturating_sub(1))) { w.activate(t) } }
+fn create(private: bool) -> Option<Rc<Window>> { let Some(w) = Window::create(private) else { log("A window couldn't be made"); return None }; WINDOWS.with(|l| l.borrow_mut().push(w.clone())); set_last(&w); if !private && !QUITTING.get() { session::collect(collect) } Some(w) }
+pub fn open_window(private: bool, url: Option<&str>) -> Option<Rc<Window>> { let w = create(private)?; w.open_tab(Some(&url.map_or_else(|| if private { "starzline://private/".into() } else { w.home_url() }, String::from)), true, None); if url.is_none() { w.address.focus_all() } Some(w) }
+fn collect() -> Vec<SavedWindow> { windows().iter().filter(|w| !w.private && !w.tabs.borrow().is_empty()).map(|w| SavedWindow { tabs: w.tabs.borrow().iter().filter(|t| { let u = t.url.borrow(); !u.is_empty() && !u.starts_with("starzline://welcome") }).map(|t| t.save()).collect(), active: w.active().map_or(0, |t| w.index(&t)) as i32 }).collect() }
+
+/// Called while the window's tabs still exist.
+pub fn closing(w: &Rc<Window>) {
+    let all = windows(); if !w.private && !QUITTING.get() && all.iter().filter(|x| !x.private).count() == 1 { session::save(true); session::pause() } // what to bring back is the last normal window, even if private ones stay open
+    WINDOWS.with(|l| l.borrow_mut().retain(|x| !Rc::ptr_eq(x, w))); let left = windows(); if LAST.with(|l| l.borrow().upgrade()).is_none_or(|x| Rc::ptr_eq(&x, w)) && let Some(x) = left.last() { set_last(x) } if w.private && !left.iter().any(|x| x.private) { downloads::forget_private() }
+}
+pub fn closed(_w: &Rc<Window>) { if count() == 0 { unsafe { PostQuitMessage(0) } } else if QUITTING.get() { exec::post(quit) } else { session::changed() } }
+/// Closes every window. One that has a question to ask holds the rest up until it's answered.
+pub fn quit() { if !QUITTING.replace(true) { session::save(true); session::pause() } if let Some(w) = windows().last() { w.close() } }
+/// The person chose to keep a window open.
+pub fn stay_open() { if QUITTING.replace(false) { session::collect(collect); session::changed() } }
+/// Windows is shutting down or signing out.
+pub fn session_ending() { session::save(true); flush() }
+
+pub fn set_icons(h: HWND, private: bool) { unsafe {
+    let me = GetModuleHandleW(None).unwrap_or_default(); for (which, size) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] { let n = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(size, windows::Win32::UI::HiDpi::GetDpiForWindow(h)); if let Ok(i) = LoadImageW(Some(me.into()), PCWSTR((1 + private as usize) as *const u16), IMAGE_ICON, n, n, LR_SHARED) { SendMessageW(h, WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(i.0 as isize))); } }
+} }
+
+// ---------- one running copy: links opened from other programs arrive here ----------
+
+fn forward(name: &str, private: bool, urls: &[String]) -> bool {
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) }; let mut s = String::from(if private { "private\n" } else { "normal\n" }); for u in urls { let full = std::path::Path::new(u).canonicalize().ok().map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()); s += &full.unwrap_or_else(|| u.clone()); s.push('\n') }
+    for _ in 0..45 { if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(format!(r"\\.\pipe\{name}")) { return f.write_all(s.as_bytes()).is_ok() } std::thread::sleep(Duration::from_millis(100)) } false
+}
+/// This account's number, so that nobody else signed in to the PC can use the pipe.
+fn my_sid() -> Option<String> { unsafe {
+    let mut t = HANDLE::default(); OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).ok()?; let mut b = [0u64; 32]; let mut n = 0; let r = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr().cast()), 256, &mut n); let _ = CloseHandle(t); r.ok()?;
+    let mut p = PWSTR::null(); ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut p).ok()?; let s = p.to_string().ok(); let _ = LocalFree(Some(HLOCAL(p.0.cast()))); s
+} }
+fn listen(name: String) { std::thread::spawn(move || unsafe {
+    let Some(sid) = my_sid() else { return log("Listener: no account number") }; let mut sd = PSECURITY_DESCRIPTOR::default(); let rule = wide(&format!("D:P(A;;GA;;;{sid})")); if let Err(e) = ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(rule.as_ptr()), 1, &mut sd, None) { return log(format!("Listener: {e}")) }
+    let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: false.into() }; let p = CreateNamedPipeW(&HSTRING::from(format!(r"\\.\pipe\{name}")), PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 65536, 0, Some(&sa)); if p.is_invalid() { return log(format!("Listener: {}", windows::core::Error::from_thread())) }
+    loop {
+        if ConnectNamedPipe(p, None).is_err() && GetLastError() != ERROR_PIPE_CONNECTED { std::thread::sleep(Duration::from_secs(1)); continue } let mut all = vec![]; let mut b = [0u8; 4096]; let mut n = 0; while all.len() < 1 << 20 && ReadFile(p, Some(&mut b), Some(&mut n), None).is_ok() && n > 0 { all.extend_from_slice(&b[..n as usize]) } let _ = DisconnectNamedPipe(p);
+        let l: Vec<String> = String::from_utf8_lossy(&all).lines().filter(|l| !l.is_empty()).map(String::from).collect(); if !l.is_empty() { exec::send(move || receive(l[0] == "private", &l[1..])) }
+    }
+}); }
+fn receive(private: bool, urls: &[String]) {
+    let url = |u: &String| resolve(u, false).url; let first = urls.first().map(url); if private { open_window(true, first.as_deref()); return } let last = LAST.with(|l| l.borrow().upgrade()).filter(|w| !w.private && count() > 0).or_else(|| windows().into_iter().rev().find(|w| !w.private));
+    let (w, rest) = match last { Some(w) if !urls.is_empty() => (w, urls), _ => { let Some(w) = open_window(false, first.as_deref()) else { return }; (w, urls.get(1..).unwrap_or_default()) } }; for u in rest { w.open_tab(Some(&url(u)), true, None); } w.show_in_front()
+}

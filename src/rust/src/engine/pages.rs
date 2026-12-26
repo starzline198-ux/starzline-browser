@@ -1,0 +1,51 @@
+//! Serves starzline:// pages from inside the program. Nothing here is reachable from a website.
+use super::com::text;
+use super::{env, tab::Tab};
+use crate::core::{favicons, paths, settings};
+use crate::ui::theme;
+use std::borrow::Cow;
+use std::rc::Rc;
+use url::Url;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::core::HSTRING;
+
+include!(concat!(env!("OUT_DIR"), "/web.rs"));
+
+const PAGES: &[(&str, &str)] = &[("newtab", "New tab"), ("private", "Private window"), ("settings", "Settings"), ("history", "History"), ("bookmarks", "Bookmarks"), ("downloads", "Downloads"), ("memory", "Memory manager"), ("extensions", "Extensions"), ("welcome", "Welcome to Starzline")];
+/// Only our own files run. Style attributes are needed for positions and sizes set from script.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
+
+/// The answer to one request: its content and kind, or None for "not found".
+type Answer = Option<(Cow<'static, [u8]>, &'static str)>;
+fn find(url: &str, source: &str, private: bool) -> Answer {
+    let u = Url::parse(url).ok()?; let path = u.path(); let front = path.is_empty() || path == "/";
+    // files are only handed to our own pages, so a site can't ask for icons to learn where you've been
+    if !front && !source.starts_with("starzline://") { return None }
+    let mut page = u.host_str()?; if !PAGES.iter().any(|p| p.0 == page) { return None } if page == "newtab" && private { page = "private" }
+    if front { let title = PAGES.iter().find(|p| p.0 == page)?.1; return Some((html(page, title, private).into_bytes().into(), "text/html; charset=utf-8")) }
+    match path {
+        "/favicon" => { let q = u.query_pairs().find(|q| q.0 == "u").map(|q| q.1.into_owned()).or_else(|| u.query_pairs().next().map(|q| q.1.into_owned()))?; Some((favicons::bytes(&q)?.into(), "image/png")) }
+        "/background" => Some((std::fs::read(paths::file("background.img")).ok()?.into(), "image/jpeg")),
+        _ => { let f = FILES.iter().find(|f| f.0 == path)?; let kind = match path.rsplit('.').next() { Some("js") => "text/javascript; charset=utf-8", Some("css") => "text/css; charset=utf-8", Some("svg") => "image/svg+xml", _ => "image/png" }; Some((f.1.into(), kind)) }
+    }
+}
+pub fn serve(t: &Rc<Tab>, a: &ICoreWebView2WebResourceRequestedEventArgs) {
+    let Some(e) = env::current() else { return }; let url = unsafe { a.Request() }.map(|r| text(|p| unsafe { r.Uri(p) })).unwrap_or_default(); let from = t.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default();
+    let (code, word, body, kind) = match find(&url, &from, t.private) { Some((b, k)) => (200, "OK", b, k), None => (404, "Not found", Cow::Borrowed(&b"There's no Starzline page with that name."[..]), "text/plain; charset=utf-8") };
+    let head = format!("Content-Type: {kind}\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store"); let s = unsafe { SHCreateMemStream(Some(&body)) };
+    match unsafe { e.CreateWebResourceResponse(s.as_ref(), code, &HSTRING::from(word), &HSTRING::from(head)) } { Ok(r) => { let _ = unsafe { a.SetResponse(&r) }; } Err(e) => paths::log(format!("Internal page: {e}")) }
+}
+fn html(page: &str, title: &str, private: bool) -> String {
+    let [a, on, text] = theme::accent_hex(private); let script = if page == "private" { "newtab" } else { page };
+    format!("<!DOCTYPE html><html lang=\"en\" data-theme=\"{}\" data-private=\"{}\" data-density=\"{}\" style=\"--accent:{a};--on-accent:{on};--accent-text:{text}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{title}</title><link rel=\"stylesheet\" href=\"/ui.css\"></head><body data-page=\"{page}\"><script type=\"module\" src=\"/{script}.js\"></script></body></html>", if private || theme::is_dark() { "dark" } else { "light" }, private as u8, settings::cur().density)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn only_our_pages_get_our_files() {
+        assert!(find("starzline://settings/ui.css", "https://example.com/", false).is_none()); assert!(find("starzline://settings/ui.css", "starzline://settings/", false).is_some()); assert!(find("starzline://nothing/", "", false).is_none());
+        assert!(FILES.iter().any(|f| f.0 == "/logo.png")); for p in PAGES { let s = if p.0 == "private" { "newtab" } else { p.0 }; assert!(FILES.iter().any(|f| f.0 == format!("/{s}.js")), "{s}") }
+    }
+}

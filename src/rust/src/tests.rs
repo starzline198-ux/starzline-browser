@@ -1,0 +1,83 @@
+//! The C# version's unit tests, case for case, so both versions are held to the same behaviour.
+use crate::ai::files::{self, Row};
+use crate::core::{bookmarks::{self, Bookmark}, downloads, history, new_id, omnibox::{self, resolve}, paths, settings, suggest};
+use crate::import;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+/// A throwaway profile. Settings and files are per thread, and each test has its own thread.
+struct Profile(PathBuf);
+impl Profile { fn new() -> Self { let d = std::env::temp_dir().join(format!("starzline-unit-{}", new_id())); paths::init(d.to_str()).unwrap(); settings::load(); bookmarks::load(); history::open(); downloads::load(); Self(d) } }
+impl Drop for Profile { fn drop(&mut self) { history::close(); let log = std::fs::read_to_string(self.0.join("starzline.log")).unwrap_or_default(); if !log.is_empty() { println!("log: {log}") } let _ = std::fs::remove_dir_all(&self.0); } }
+
+#[test]
+fn address_bar_tells_addresses_from_searches() {
+    let _p = Profile::new();
+    for (t, search, url) in [("example.com", false, "https://example.com"), ("http://example.com/a b", false, "http://example.com/a"), ("localhost:3000", false, "http://localhost:3000"), ("192.168.1.1", false, "http://192.168.1.1"), ("how tall is everest", true, ""), ("what is node.js", true, ""), ("node.js", true, ""), ("3.14", true, ""), ("cats", true, ""), ("c# tutorial", true, ""), ("example.com cheap flights", true, ""), ("bbc.co.uk/news", false, "https://bbc.co.uk/news"), ("مرحبا بالعالم", true, ""), ("starzline://settings", false, "starzline://settings/"), ("site:example.com lamps", true, ""), ("C:\\a.html", false, "file:///C:/a.html"), ("note: buy milk", true, ""), ("a@b.com", true, ""), ("[::1]:80/x", false, "http://[::1]/x"), ("256.1.1.1", true, "")] {
+        let r = resolve(t, false); assert_eq!(r.search, search, "{t} as a search"); assert!(r.url.starts_with(if search { "https://www.google.com/search?" } else { url }), "{t} went to {}", r.url);
+    }
+    assert_eq!(resolve("example", true).url, "https://www.example.com/");
+}
+#[test]
+fn script_addresses_never_run() { let _p = Profile::new(); for t in ["javascript:alert(1)", " JavaScript:alert(1)", "vbscript:x", "data:text/html,<script>1</script>"] { let u = resolve(t, false).url; assert!(u.starts_with("https://www.google.com/search?"), "{t} became {u}") } }
+#[test]
+fn searches_are_encoded() { let _p = Profile::new(); let u = resolve("a&b=c #1 +2", false).url; assert!(u.ends_with("a%26b%3Dc+%231+%2B2"), "{u}") }
+#[test]
+fn short_addresses() { for (u, want) in [("https://www.example.com/", "example.com"), ("https://a.com:8080/x?y#z", "a.com:8080/x?y#z"), ("starzline://settings/#privacy", "starzline://settings"), ("starzline://newtab/", ""), ("about:blank", "")] { assert_eq!(omnibox::display(u), want) } }
+#[test]
+fn suggestions_never_send_addresses_or_emails() { let _p = Profile::new(); assert!(!suggest::may_send("me@example.com")); assert!(!suggest::may_send("https://bank.example/x")); assert!(suggest::may_send("lamps")); }
+#[test]
+fn settings_refuse_nonsense() {
+    let _p = Profile::new();
+    assert!(settings::set("theme", json!("pink")).is_err()); assert!(settings::set("nothing", json!(1)).is_err()); assert!(settings::set("window", json!([1])).is_err()); assert!(settings::set("showHome", json!("maybe")).is_err());
+    settings::set("suspendMinutes", json!(0)).unwrap(); assert_eq!(settings::cur().suspend_minutes, 1); settings::set("theme", json!("dark")).unwrap(); settings::flush(); assert!(std::fs::read_to_string(paths::file("settings.json")).unwrap().contains("dark"));
+}
+#[test]
+fn reads_a_profile_from_the_first_version() {
+    let p = Profile::new(); std::fs::write(p.0.join("settings.json"), r#"{"theme":"light","tabStyle":"attached","aiBaseUrl":null,"shortcuts":[{"id":"1","title":null,"url":"https://a.example/"}],"keys":{"newTab":"Ctrl+Y"},"window":[1.5,2.0,900.0,700.0,1.0],"gone":3}"#).unwrap(); settings::load();
+    let s = settings::cur(); assert_eq!((s.theme.as_str(), s.tab_style.as_str(), s.shortcuts.len()), ("light", "attached", 1)); assert_eq!(s.window.as_ref().unwrap()[2], 900.0); drop(s); assert_eq!(crate::core::commands::owner("Ctrl+Y").as_deref(), Some("newTab")); assert_eq!(crate::core::commands::owner("Ctrl+T"), None); assert_eq!(crate::core::commands::owner("Ctrl+3").as_deref(), Some("tab3"));
+}
+#[test]
+fn a_damaged_file_falls_back_to_the_backup() {
+    let p = Profile::new(); settings::set("theme", json!("light")).unwrap(); settings::flush(); settings::set("theme", json!("dark")).unwrap(); settings::flush();
+    std::fs::write(p.0.join("settings.json"), "{\"theme\":\"da").unwrap(); settings::load(); assert_ne!(settings::cur().theme, "system", "settings were lost");
+}
+#[test]
+fn bookmarks_add_move_edit_search_and_out_and_back() {
+    let _p = Profile::new(); let folder = bookmarks::add("Work <&>", None, "bar").unwrap(); let b = bookmarks::add("Docs \"one\"", Some("https://docs.example/?a=1&b=2"), "bar").unwrap();
+    bookmarks::move_to(&b.id, &folder.id, 0); assert_eq!(bookmarks::root().parent_of(&b.id).unwrap().id, folder.id); bookmarks::move_to(&folder.id, &folder.id, 0); assert!(bookmarks::root().find(&folder.id).is_some(), "a folder vanished into itself"); assert_eq!(bookmarks::search("docs", 10).len(), 1);
+    assert!(bookmarks::add("x", Some("javascript:1"), "bar").is_err()); assert!(bookmarks::edit(&b.id, None, Some("nope")).is_err());
+    let back = bookmarks::parse_html(&bookmarks::to_html()); let mut all: Vec<&Bookmark> = vec![]; back.walk(&mut all); assert!(all.iter().any(|x| x.address() == b.address() && x.title == b.title), "bookmark lost in the file"); let f = all.iter().find(|x| x.is_folder() && x.title == "Work <&>").expect("folder lost"); assert_eq!(f.kids().len(), 1, "bookmark left its folder");
+    bookmarks::remove(&folder.id); assert!(bookmarks::by_url(b.address()).is_none());
+}
+#[test]
+fn history_search_delete_clear() {
+    let _p = Profile::new(); history::add("https://a.example/lamp", "Big lamp", true); history::add("https://b.example/", "Chairs", false); let find = |t: &str| history::search(t, 0, 0, 10, 0);
+    assert_eq!(find("lamp").len(), 1); assert_eq!(find("LAMP big").len(), 1); assert_eq!(find("%").len(), 0); history::delete_visit(find("lamp")[0].id); assert_eq!(find("lamp").len(), 0); assert_eq!(history::suggest("lamp", 5).len(), 0, "still suggested"); history::clear(0, 0); assert_eq!(history::recent(10).len(), 0); assert!(!history::recordable("starzline://settings/"));
+}
+#[test]
+fn downloads_never_overwrite() {
+    let p = Profile::new(); std::fs::write(p.0.join("a.txt"), "1").unwrap(); let f = downloads::free_path(&p.0, "a.txt"); assert_eq!(f, p.0.join("a (1).txt"));
+    for n in ["..\\..\\evil.txt", "C:\\Windows\\x", "../x", "..", "a:b", ""] { let f = downloads::free_path(&p.0, n); assert_eq!(f.parent(), Some(p.0.as_path()), "{n} escaped to {}", f.display()) }
+}
+#[test]
+fn orb_files_names_types_and_formulas() {
+    let _p = Profile::new();
+    for n in ["..\\..\\x", "C:\\Windows\\x", "con", "a/b", "", "x\0y", "COM1", "nul.txt"] { let s = files::safe_name(n, "csv"); assert!(s.ends_with(".csv") && !s.starts_with('.') && !s.contains(['/', '\\', ':', '\0']) && !s.to_lowercase().starts_with("con.") && !s.to_lowercase().starts_with("com1."), "{n} became {s}") }
+    for e in ["run.bat", "x.exe", "x.ps1", "x.lnk"] { assert!(files::from_text(e, "x").is_err(), "{e} was accepted") }
+    let row = |v: Value| -> Row { v.as_object().unwrap().clone() }; let rows = [row(json!({"Name": "=HYPERLINK(\"http://x\")", "Price": "-4.5", "Note": "a,\"b\"\nc"})), row(json!({"Name": "Zoë <b>", "Price": "007", "Extra": "\u{1}x"}))];
+    let csv = String::from_utf8(files::from_rows("t", "csv", &rows, &[]).unwrap().bytes).unwrap(); assert!(csv.contains("'=HYPERLINK"), "formula left live"); assert!(csv.contains(",-4.5,"), "a number was changed");
+    let x = files::from_rows("t", "xlsx", &rows, &[]).unwrap(); let s = String::from_utf8_lossy(&x.bytes); assert!(!s.contains("<f>")); assert!(s.contains(">007<") && !s.contains("<v>007")); assert!(!s.contains('\u{1}') || !s.contains("\u{1}x"), "a character Excel refuses");
+    if let Ok(to) = std::env::var("STARZLINE_XLSX") { std::fs::write(to, &x.bytes).unwrap() }
+    let j: Value = serde_json::from_slice(&files::from_rows("t", "json", &rows, &["price".into()]).unwrap().bytes).unwrap(); assert_eq!(j[0], json!({"Price": "-4.5"}));
+}
+#[test]
+fn memory_figures_are_real() { let all = crate::memory::all(); let me = all[&std::process::id()]; assert!(me.private > 100_000 && me.private < 2_000_000_000, "{me:?}"); assert!(crate::memory::tree(&all, &[me.pid]).iter().any(|p| p.pid == me.pid)); let (t, a) = crate::memory::system(); assert!(t > a && a > 0); }
+/// Needs the files tests/unit/fixtures.mjs makes: a throwaway Chrome profile and a Firefox one.
+#[test]
+fn moving_in_from_chrome_and_firefox() {
+    let Ok(fx) = std::env::var("STARZLINE_FIXTURES") else { println!("skipped: STARZLINE_FIXTURES isn't set"); return }; let fx = PathBuf::from(fx); let p = Profile::new(); let want = import::Want { bookmarks: true, history: true, downloads: true, shortcuts: true };
+    let found = import::find_in(&fx.join("local"), &fx.join("roaming")); let c = found.iter().find(|x| x.browser == "Google Chrome").unwrap(); let r = import::run(c, want); assert_eq!((r.problems.len(), r.bookmarks, r.history), (0, 3, 3), "{r:?}");
+    assert_eq!(history::search("Visited alpha é", 0, 0, 5, 0).len(), 1); assert!((history::recent(1)[0].time - crate::core::now()).abs() < 86_400_000 * 30); let soup = bookmarks::by_url("https://example.org/soup").unwrap(); assert_eq!(bookmarks::root().parent_of(&soup.id).unwrap().title, "Recipes");
+    let again = import::run(c, want); assert_eq!((again.bookmarks, again.history), (0, 0), "doubled"); let f = import::run(found.iter().find(|x| x.firefox).unwrap(), want); assert_eq!((f.bookmarks, f.history), (1, 1)); assert!(!std::fs::read_dir(&p.0).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("import-")), "temporary copies left behind");
+}

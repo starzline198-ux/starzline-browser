@@ -19,7 +19,7 @@ function Tops { $A::RootElement.FindAll($T::Children, (New-Object $C $A::Process
 function Mains { Tops | Where-Object { $_.Current.Name -match 'Starzline' } }
 # walks only our own controls, never into web content
 function Find($name, $prop, [switch]$control) { $c = New-Object $C $prop, $name; foreach ($w in Tops) { $e = Dig $w $c $control; if ($e) { return $e } }; $null }
-$walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automation.PropertyCondition $A::FrameworkIdProperty, 'WPF')
+$walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automation.PropertyCondition $A::FrameworkIdProperty, 'Starzline')
 function Dig($e, $c, $control) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen -and (-not $control -or ($n.Current.ClassName -ne 'StarzlineTab' -and $n.Current.ControlType -ne [Windows.Automation.ControlType]::Text -and $n.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip))) { return $n }; $r = Dig $n $c $control; if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
 function All($e, $out) { $n = $walker.GetFirstChild($e); while ($n) { try { $out.Add($n) | Out-Null; All $n $out } catch {}; $n = $walker.GetNextSibling($n) } }
 function Need($m) { for ($i=0; $i -lt 20; $i++) { $e = if ($m.id) { Find $m.id $A::AutomationIdProperty } else { Find $m.name $A::NameProperty }; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "no control: $($m.id)$($m.name)" }

@@ -157,6 +157,7 @@ impl Pen {
     pub fn path(&self, d: &str, c: Color, stroke: f32) { if let Ok(g) = parse(d) { unsafe { if stroke > 0.0 { self.rt.DrawGeometry(&g, self.ink(c), stroke, &shared().round) } else { self.rt.FillGeometry(&g, self.ink(c), None) } } } }
     pub fn shape_at(&self, d: &str, x: f32, y: f32, c: Color, stroke: f32) { self.at(x, y, 1.0); self.path(d, c, stroke); self.home() }
     pub fn picture(&self, p: &Picture, r: Rect, opacity: f32) { unsafe {
+        let (mut k, mut y) = (96.0, 96.0); self.rt.GetDpi(&mut k, &mut y); let k = k / 96.0; let snap = |v: f32| (v * k).round() / k; let r = Rect::new(snap(r.x), snap(r.y), snap(r.w), snap(r.h)); // between two dots it would blur
         let props = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0 };
         if let Ok(b) = self.rt.CreateBitmap(D2D_SIZE_U { width: p.w, height: p.h }, Some(p.bgra.as_ptr().cast()), p.w * 4, &props) { self.rt.DrawBitmap(&b, Some(&r.d2d()), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     } }

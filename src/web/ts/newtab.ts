@@ -83,7 +83,7 @@ async function draw() {
     page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, h("h1", null, "Private window")), searchBar(),
       h("div", { class: "below pv" }, h("p", null, "When you close this window, Starzline forgets the pages you visited, cookies, and anything you typed into forms. Files you download and bookmarks you add are kept."), h("p", null, "This hides your activity from other people who use this PC. It doesn't make you anonymous: websites, your internet provider, and whoever runs your network can still see what you do.")));
   } else {
-    page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, s.showClock ? clock() : null), searchBar(), h("div", { class: "below" }, tiles()), h("div", { class: "brand" }, star(13), "Starzline"), h("footer", null, h("button", { class: "ib", type: "button", title: "Customise this page", "aria-label": "Customise this page", on: { click: customise } }, icon("sliders-horizontal", 17))));
+    page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, s.showClock ? clock() : null), searchBar(), h("div", { class: "below" }, tiles()), h("nav", { class: "apps", "aria-label": "Google" }, link("https://mail.google.com/mail/", "", "Gmail"), link("https://www.google.com/imghp", "", "Images")), h("div", { class: "brand" }, star(13), "Starzline"), h("footer", null, h("button", { class: "ib", type: "button", title: "Customise this page", "aria-label": "Customise this page", on: { click: customise } }, icon("sliders-horizontal", 17))));
   }
   if (sky) { const c = sky; const m = await import("./sky.js"); m.paint(c, document.documentElement.dataset.theme === "light", isPrivate); }
   if (isPrivate) return;

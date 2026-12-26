@@ -1,6 +1,6 @@
 //! The C# version's unit tests, case for case, so both versions are held to the same behaviour.
 use crate::ai::files::{self, Row};
-use crate::core::{bookmarks::{self, Bookmark}, downloads, history, new_id, omnibox::{self, resolve}, paths, settings, suggest};
+use crate::core::{bookmarks::{self, Bookmark}, downloads, favicons, history, new_id, omnibox::{self, resolve}, paths, settings, suggest};
 use crate::import;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -88,4 +88,13 @@ fn moving_in_from_chrome_and_firefox() {
 #[test] fn numbers_survive_json_exactly() {
     let mut x = 0x9E37_79B9_7F4A_7C15u64;
     for _ in 0..20_000 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; let f = (x >> 11) as f64 / (1u64 << 53) as f64; let v: serde_json::Value = serde_json::from_str(&format!("{f:?}")).unwrap(); assert_eq!(v.as_f64(), Some(f)); }
+}
+
+#[test] fn the_sharpest_suitable_icon_comes_first() {
+    let mut l: Vec<_> = [("16", 16), ("ico", 0), ("180", 180), ("32", 32), ("svg", 999), ("96", 96), ("96", 96)].map(|(u, w)| favicons::Offer { url: u.into(), wide: w }).into(); favicons::rank(&mut l);
+    assert_eq!(l.iter().map(|o| o.url.as_str()).collect::<Vec<_>>(), ["96", "180", "svg", "ico", "32", "16"]);
+}
+#[test] fn data_addresses_are_read() {
+    for t in ["", "a", "ab", "abc", "Sam Ågren <svg/>"] { let b = favicons::base64(t.as_bytes()); assert_eq!(favicons::unbase64(b.as_bytes()).unwrap(), t.as_bytes()); assert_eq!(favicons::data_url(&format!("data:text/plain;base64,{b}")).unwrap(), t.as_bytes()); }
+    assert_eq!(favicons::data_url("data:image/svg+xml,%3Csvg/%3e 5%").unwrap(), b"<svg/> 5%"); assert!(favicons::data_url("https://x.com/a,b").is_none()); assert!(favicons::unbase64(b"!!").is_none());
 }

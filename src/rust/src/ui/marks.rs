@@ -27,7 +27,7 @@ pub fn draw(ui: &mut Ui, w: &Rc<Window>, r: Rect) {
             let mut l = vec![]; let (w, u, id) = (&w2, b2.address().to_string(), b2.id.clone()); if !b2.is_folder() { let (w1, u1) = (w.clone(), u.clone()); l.push(item("plus", "Open in new tab", "", move || open(&w1, &u1, true))); if !w.private { l.push(item("eye-off", "Open in private window", "", move || { crate::app::open_window(true, Some(&u)); })) } }
             let w1 = w.clone(); l.push(item("pencil", "Edit bookmarks", "", move || w1.open_internal("bookmarks"))); l.push(line()); l.push(item("trash-2", "Delete", "", move || bookmarks::remove(&id))); menus::at_mouse(w.hwnd(), w.private, l);
         }));
-        ui.row(br, false, e); let ir = Rect::new(br.x + 8.0, br.y, 15.0, br.h); match if b.is_folder() { None } else { favicons::get(b.address()) } { Some(f) => ui.pen.picture(&f, ir.center(15.0, 15.0), 1.0), None => ui.pen.icon(if b.is_folder() { "folder" } else { "globe" }, ir, 14.0, p.text2) }
+        ui.row(br, false, e); let ir = Rect::new(br.x + 8.0, br.y, 16.0, br.h); match if b.is_folder() { None } else { favicons::get(b.address()) } { Some(f) => ui.site_icon(&f, ir.center(16.0, 16.0), 1.0), None => ui.pen.icon(if b.is_folder() { "folder" } else { "globe" }, ir, 14.0, p.text2) }
         ui.line(&name, Rect::new(br.x + 30.0, br.y, tw + 1.0, br.h), font(12.5), p.text); x += bw + 2.0; shown += 1;
     }
     if shown < all.len() { let br = Rect::new(r.right() - 28.0, r.y + (r.h - 26.0) / 2.0, 28.0, 26.0); let (w, rest) = (w.clone(), all[shown..].to_vec()); ui.icon_button(br, "chevron-right", 14.0, p.text, act("moremarks", "More bookmarks", move || { menus::show(w.hwnd(), w.private, Place::Right, w.surface().to_screen(br), (w.hwnd(), "moremarks"), entries(&w, &rest)); })) }

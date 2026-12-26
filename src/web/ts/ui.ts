@@ -54,9 +54,14 @@ export function orb(size = 18): SVGSVGElement {
 export function star(size = 18): SVGSVGElement {
   const s = icon("", size); s.setAttribute("class", "star"); s.firstElementChild!.setAttribute("d", "M12 1C12.9 8 16 11.1 23 12C16 12.9 12.9 16 12 23C11.1 16 8 12.9 1 12C8 11.1 11.1 8 12 1Z"); return s;
 }
+/** Nearly black icons would disappear in the dark theme, so they get a light backing there. */
+function murky(img: HTMLImageElement) {
+  const c = document.createElement("canvas"); c.width = c.height = 16; const x = c.getContext("2d")!; x.drawImage(img, 0, 0, 16, 16); const d = x.getImageData(0, 0, 16, 16).data; let n = 0, light = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]! > 100) { n++; if (Math.max(d[i]!, d[i + 1]!, d[i + 2]!) > 95) light++; } return n > 0 && light * 12 < n;
+}
 export function favicon(url: string, size = 18): HTMLElement {
   const box = h("span", { class: "fav", style: { width: size + "px", height: size + "px" } });
-  const img = h("img", { src: "/favicon?u=" + encodeURIComponent(url), alt: "", width: size, height: size, on: { error: () => img.replaceWith(h("span", { class: "letter", style: { fontSize: size * .6 + "px" } }, letter(url))) } });
+  const img = h("img", { src: "/favicon?u=" + encodeURIComponent(url), alt: "", width: size, height: size, on: { load: () => { if (murky(img)) box.classList.add("murky"); }, error: () => img.replaceWith(h("span", { class: "letter", style: { fontSize: size * .6 + "px" } }, letter(url))) } });
   box.append(img); return box;
 }
 function letter(url: string): string { try { return new URL(url).hostname.replace(/^www\./, "")[0]!.toUpperCase(); } catch { return "?"; } }

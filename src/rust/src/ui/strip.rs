@@ -2,7 +2,7 @@
 use super::gfx::{Rect, font};
 use super::surface::{El, Role, Ui, act};
 use super::window::Window;
-use super::{menus, theme};
+use super::menus;
 use crate::core::{omnibox, session, settings, shell};
 use crate::engine::tab::{State, Tab};
 use std::cell::{Cell, RefCell};
@@ -13,7 +13,7 @@ use url::Url;
 const MIN: f32 = 78.0; const MAX: f32 = 228.0; const PINNED: f32 = 42.0; const GAP: f32 = 3.0;
 struct Drag { id: u32, grab: f32, start: f32, x: f32, moved: bool }
 #[derive(Default)]
-pub struct Strip { held: Cell<f32>, scroll: Cell<f32>, drag: RefCell<Option<Drag>>, at: Cell<Rect>, reveal: Cell<Option<u32>>, born: Cell<Option<Instant>> }
+pub struct Strip { before: Cell<(usize, f32)>, held: Cell<f32>, scroll: Cell<f32>, drag: RefCell<Option<Drag>>, at: Cell<Rect>, reveal: Cell<Option<u32>>, born: Cell<Option<Instant>> }
 
 impl Strip {
     /// Width of an ordinary tab when `extra` more are open than there really are.
@@ -31,30 +31,33 @@ impl Strip {
         if let Some(i) = self.reveal.take().and_then(|id| tabs.iter().position(|t| t.id == id)) { let (sx, sw) = spots[i]; if sx < scroll { scroll = sx } else if sx + sw > scroll + r.w { scroll = sx + sw - r.w } } scroll = scroll.clamp(0.0, (content - r.w).max(0.0)); self.scroll.set(scroll);
         let end = r.x + content.min(r.w); let active = w.active().map(|t| t.id); ui.add(El { id: "strip".into(), rect: r, role: Role::Tabs, name: "Tabs".into(), ..Default::default() });
         ui.forget(|k| k.strip_prefix("tx").or_else(|| k.strip_prefix("tw")).is_none_or(|id| tabs.iter().any(|t| id == t.id.to_string())));
-        let drag = self.drag.borrow().as_ref().filter(|d| d.moved).map(|d| (d.id, d.x)); let mut places = vec![]; let mut last = r.x;
+        let drag = self.drag.borrow().as_ref().filter(|d| d.moved).map(|d| (d.id, d.x)); let mut places = vec![];
+        // a new tab is simply there, at full size, and so is a resized window; only closing and dragging move things
+        let now = (tabs.len(), r.w); let was = self.before.replace(now); let still = now.0 > was.0 || now.1 != was.1;
         for (t, (sx, sw)) in tabs.iter().zip(&spots) {
-            let to = r.x + sx - scroll; let tw = ui.glide_from(&format!("tw{}", t.id), if tabs.len() > 1 { 0.0 } else { *sw }, *sw, 170.0); let key = format!("tx{}", t.id);
-            let tx = match drag { Some((id, dx)) if id == t.id => { ui.jump(&key, dx); dx } _ => ui.glide_from(&key, last.min(to), to, 160.0) }; last = tx + tw + GAP; places.push((t, Rect::new(tx, r.y, tw, r.h)));
+            let to = r.x + sx - scroll; let wide = format!("tw{}", t.id); let tw = if still { ui.jump(&wide, *sw); *sw } else { ui.glide_from(&wide, *sw, *sw, 140.0) }; let key = format!("tx{}", t.id);
+            let tx = match drag { Some((id, dx)) if id == t.id => { ui.jump(&key, dx); dx } _ if still => { ui.jump(&key, to); to } _ => ui.glide_from(&key, to, to, 140.0) }; places.push((t, Rect::new(tx, r.y, tw, r.h)));
         }
         let crowded = content > r.w + 0.5; if crowded { ui.clip(Rect::new(r.x - 8.0, r.y, r.w + 16.0, r.h)) }
         // the one in front is drawn last, over its neighbours
         places.sort_by_key(|(t, _)| (Some(t.id) == active) as u8 + 2 * (drag.is_some_and(|d| d.0 == t.id)) as u8); let from = ui.count(); for (t, b) in places { self.tab(ui, w, t, b, Some(t.id) == active) }
         ui.sort_from(from, |id| { let n = id.trim_start_matches(char::is_alphabetic); tabs.iter().position(|t| t.id.to_string() == n) }); // but listed left to right, for screen readers
-        if crowded { ui.unclip() } end
+        if crowded { ui.unclip() }
+        if still { ui.jump("plus", end); end } else { ui.glide_from("plus", end, end, 140.0) } // the + button keeps to the last tab
     }
 
     fn tab(&self, ui: &mut Ui, w: &Rc<Window>, t: &Rc<Tab>, r: Rect, on: bool) {
         let attached = settings::cur().tab_style == "attached"; let (id, close, sound) = (format!("tab{}", t.id), format!("close{}", t.id), format!("sound{}", t.id)); let hot = ui.is_hot(&id) || ui.is_hot(&close) || ui.is_hot(&sound); let pinned = t.pinned.get(); let state = t.state.get(); let loading = t.loading.get();
         let asleep = state == State::Suspended && !loading && !on; let p = ui.p; let lift = ui.glide(&format!("th{}", t.id), if hot && !on { 1.0 } else { 0.0 }, 90.0); let title = t.display_title();
         if on && attached { let (l, t, e, b) = (r.x, r.y + 6.0, r.right(), r.bottom()); if r.w > 24.0 { ui.pen.path(&format!("M {} {b} A 8 8 0 0 0 {l} {} V {} A 10 10 0 0 1 {} {t} H {} A 10 10 0 0 1 {e} {} V {} A 8 8 0 0 0 {} {b} Z", l - 8.0, b - 8.0, t + 10.0, l + 10.0, e - 10.0, t + 10.0, b - 8.0, e + 8.0), p.surface, 0.0) } }
-        else { let plate = Rect::new(r.x, r.y + 5.0, r.w, r.h - 10.0); if on { ui.pen.shadow(plate, 10.0); ui.pen.fill(plate, 10.0, p.surface) } else { ui.pen.fill(plate, 10.0, p.hover.fade(lift)) } }
+        else { let plate = Rect::new(r.x, r.y + 5.0, r.w, r.h - 10.0); if on { ui.pen.shadow(plate, 10.0); ui.pen.fill(plate, 10.0, p.surface) } else { ui.pen.fill(plate, 10.0, p.hover.fade(0.5 + 0.5 * lift)) } }
         self.tab_element(ui, w, t, r, on, &id, &title);
         let y = r.y + if attached { 3.0 } else { 0.0 }; let mid = |x: f32, w: f32| Rect::new(x, y, w, r.h); let ix = r.x + if pinned { 13.0 } else { 11.0 }; if r.w < 30.0 { return } let ir = mid(ix, 16.0).center(16.0, 16.0);
         if loading { let a = t.last_active.get().elapsed().as_secs_f32() * 7.85; let (s, c) = a.sin_cos(); let (cx, cy, k) = (ir.x + 8.0, ir.y + 8.0, 6.5); if ui.can_move() { ui.again() } ui.pen.path(&format!("M {:.2} {:.2} A {k} {k} 0 0 1 {:.2} {:.2}", cx + s * k, cy - c * k, cx + c * k, cy + s * k), p.accent, 2.0) }
-        else if let Some(i) = &*t.icon.borrow() { if p.dark && theme::is_murky(i) { ui.pen.fill(ir.inset(-1.5), 4.0, theme::Color::of((235, 238, 248)).fade(if asleep { 0.5 } else { 0.92 })) } ui.pen.picture(i, ir, if asleep { 0.5 } else { 1.0 }) }
+        else if let Some(i) = &*t.icon.borrow() { ui.site_icon(i, ir, if asleep { 0.5 } else { 1.0 }) }
         else { ui.pen.icon(own_icon(t), ir, 15.0, p.text2) }
         if asleep { let (x, y) = (ir.right() - 0.5, ir.bottom() - 0.5); ui.pen.dot(x, y, 4.2, w.frame_colour()); ui.pen.dot(x, y, 2.8, p.text2) }
-        if pinned { return } let closes = (on || hot) && (r.w > 60.0 || on); let sounding = t.audible.get() || t.muted.get(); let room = r.w - 35.0 - if closes { 28.0 } else { 10.0 } - if sounding { 21.0 } else { 0.0 };
+        if pinned { return } let closes = on || r.w > 104.0 || hot && r.w > 60.0; let sounding = t.audible.get() || t.muted.get(); let room = r.w - 35.0 - if closes { 28.0 } else { 10.0 } - if sounding { 21.0 } else { 0.0 };
         if room > 8.0 { ui.line(&title, mid(r.x + 35.0, room), font(12.5), p.text.fade(if asleep { 0.6 } else if on { 1.0 } else { 0.88 })); }
         if sounding { let m = t.muted.get(); let (a, b) = (w.clone(), t.clone()); ui.icon_button(mid(r.right() - if closes { 48.0 } else { 27.0 }, 20.0).center(20.0, 20.0), if m { "volume-x" } else { "volume-2" }, 13.0, p.text, act(sound, if m { "Unmute tab" } else { "Mute tab" }, move || a.toggle_mute(&b))) }
         if closes { let (a, b, c) = (w.clone(), t.clone(), (w.clone(), t.clone())); ui.icon_button(mid(r.right() - 27.0, 20.0).center(20.0, 20.0), "x", 13.0, p.text, El { middle: Some(Rc::new(move || c.0.close_tab(&c.1, true))), ..act(close, "Close tab", move || a.close_tab(&b, true)) }) }

@@ -42,7 +42,7 @@ pub struct Tab {
     win: Weak<Window>,
     pub url: RefCell<String>,
     pub title: RefCell<String>,
-    pub icon: RefCell<Option<Rc<Picture>>>,
+    pub icon: RefCell<Option<Rc<Picture>>>, icon_from: RefCell<String>,
     pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, pub opened_by_page: Cell<bool>,
     pub state: Cell<State>,
     pub last_active: Cell<Instant>,
@@ -63,6 +63,8 @@ pub struct Tab {
 }
 
 /// Runs apart from the page's own scripts, so sites can't see or change it. It only remembers whether something was typed and not submitted.
+/// Asleep, these would miss messages, and they take the longest to come back. Maximum memory saving still puts them to sleep.
+const CHAT: &[&str] = &["web.whatsapp.com", "messenger.com", "web.telegram.org", "discord.com", "app.slack.com", "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "messages.google.com", "chat.google.com", "web.snapchat.com"];
 const WORLD: &str = "starzline";
 const WATCH: &str = "(()=>{let d=false;addEventListener('input',e=>{if(e.isTrusted&&e.target&&e.target.type!=='range')d=true},true);addEventListener('submit',()=>{d=false},true);globalThis.__szDirty=()=>d})()";
 /// Embedded pages (comment boxes, forms) can live in another process, so each is asked whether a field differs from how it was served.
@@ -75,7 +77,7 @@ impl Tab {
         thread_local! { static NEXT: Cell<u32> = const { Cell::new(1) }; }
         let id = NEXT.get(); NEXT.set(id + 1);
         Rc::new_cyclic(|me| Self {
-            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), opened_by_page: Cell::new(false),
+            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), opened_by_page: Cell::new(false),
             state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), bad_certificate: Default::default(), prompts: Default::default(), controller: Default::default(), core: Default::default(),
             creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false),
             guessed: Default::default(), internal_ok: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
@@ -109,7 +111,7 @@ impl Tab {
     }
     async fn create(self: &Rc<Self>, navigate: bool) -> Res<Option<ICoreWebView2>> {
         let Some(w) = self.window() else { return Ok(None) };
-        let (c, v) = env::controller(w.hwnd(), self.private).await.map_err(|e| e.message())?;
+        let (c, v) = env::controller(w.hwnd(), self.private, self.is_internal()).await.map_err(|e| e.message())?;
         if self.closed.get() { let _ = unsafe { c.Close() }; return Ok(None) }
         *self.controller.borrow_mut() = Some(c.clone()); *self.core.borrow_mut() = Some(v.clone()); self.state.set(State::Live);
         if let Err(e) = self.attach(&c, &v) { log(format!("Setting up a tab: {e}")); self.drop_view(); self.state.set(State::Suspended); return Err(e.message()) }
@@ -293,6 +295,7 @@ impl Tab {
         if manual { return None }
         let s = settings::cur(); if self.pinned.get() && !s.suspend_pinned && s.memory_mode != "maximum" { return Some("Pinned") }
         let host = host_of(&self.url.borrow()); if s.never_suspend.iter().any(|x| host == *x || host.ends_with(&format!(".{x}"))) { return Some("On your keep-awake list") }
+        if s.memory_mode != "maximum" && CHAT.iter().any(|x| host == *x || host.ends_with(&format!(".{x}"))) { return Some("Waiting for messages") }
         None
     }
 
@@ -361,14 +364,45 @@ impl Tab {
 
     // ---------- things pages ask for ----------
 
-    async fn read_icon(&self) {
+    async fn read_icon(self: &Rc<Self>) {
         let Some(v) = self.core().and_then(|c| c.cast::<ICoreWebView2_15>().ok()) else { return }; let url = self.source();
-        if text(|p| unsafe { v.FaviconUri(p) }).is_empty() { *self.icon.borrow_mut() = favicons::get(&url); return self.notify() }
+        let from = text(|p| unsafe { v.FaviconUri(p) }); if from.is_empty() { self.icon_from.take(); *self.icon.borrow_mut() = favicons::get(&url); return self.notify() }
         let Ok(Some(s)) = ask!(GetFaviconCompletedHandler, |cb| v.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &cb)) else { return };
         if host_of(&self.source()) != host_of(&url) { return }
         let mut png = vec![]; let mut buf = [0u8; 8192];
         loop { let mut n = 0; let r = unsafe { s.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n)) }; if r.is_err() || n == 0 || png.len() > 1 << 20 { break } png.extend_from_slice(&buf[..n as usize]) }
-        let p = if self.private { favicons::decode(&png, 32).map(Rc::new) } else { favicons::store(&url, &png) }; if p.is_some() { *self.icon.borrow_mut() = p; self.notify() }
+        // The engine's own copy is only 16 pixels wide. It does until the sharp one is here, unless we already have a better one.
+        let had = favicons::get(&url).filter(|p| p.w > 16); let quick = had.clone().or_else(|| favicons::decode(&png, favicons::screen()).map(Rc::new)); if quick.is_some() && self.icon_from.borrow().is_empty() { *self.icon.borrow_mut() = quick; self.notify() }
+        let sharp = self.sharp_icon(&from).await; if host_of(&self.source()) != host_of(&url) { return }
+        let (bytes, at) = match sharp { Some(Ok(x)) => x, Some(Err(())) => return, None if had.is_some() => return, None => (png, from) };
+        let p = if self.private { favicons::decode(&bytes, favicons::screen()).map(Rc::new) } else { favicons::store(&url, &bytes) }; if p.is_some() { *self.icon_from.borrow_mut() = at; *self.icon.borrow_mut() = p; self.notify() }
+    }
+    /// The best icon the page offers and where it came from. `Err` if it's the one we're already showing.
+    async fn sharp_icon(self: &Rc<Self>, from: &str) -> Option<std::result::Result<(Vec<u8>, String), ()>> {
+        const LIST: &str = r#"[...document.querySelectorAll('link[rel~="icon" i]')].filter(l => l.href && l.href.length < 300000 && (!l.media || matchMedia(l.media).matches)).slice(0, 30).map(l => [l.href, /svg/i.test(l.type) || /\.svg([?#]|$)/i.test(l.href) ? 999 : Math.max(0, ...l.sizes.value.split(/\s+/).map(s => /^any$/i.test(s) ? 999 : parseInt(s) || 0))])"#;
+        let mut l: Vec<_> = self.eval(LIST.into(), 3000).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|x| favicons::Offer { url: x[0].as_str().unwrap_or("").into(), wide: x[1].as_u64().unwrap_or(0) as u32 }).collect();
+        if !l.iter().any(|o| o.url == from) { l.push(favicons::Offer { url: from.into(), wide: 0 }) } favicons::rank(&mut l);
+        let mut best: Option<(u32, Vec<u8>, String)> = None;
+        for o in l.into_iter().take(4) {
+            if *self.icon_from.borrow() == o.url { return Some(Err(())) }
+            let Some(mut b) = self.fetch_icon(&o.url).await else { continue };
+            if b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<') || b.starts_with(b"\xEF\xBB\xBF<") { let Some(p) = self.draw_svg(&b).await else { continue }; b = p }
+            let Some(w) = favicons::decode(&b, favicons::KEEP).map(|p| p.w) else { continue }; if best.as_ref().is_none_or(|x| w > x.0) { best = Some((w, b, o.url)) } if w >= 48 { break }
+        }
+        best.map(|b| Ok((b.1, b.2)))
+    }
+    /// Fetched by the engine, so it shares its cache and proxy, and without cookies.
+    async fn fetch_icon(&self, url: &str) -> Option<Vec<u8>> {
+        const MOST: usize = 1 << 20; if url.starts_with("data:") { return favicons::data_url(url) } if !omnibox::is_web_url(url) { return None }
+        let tree = self.cdp("Page.getFrameTree", json!({})).await.ok()?; let r = self.cdp("Network.loadNetworkResource", json!({"frameId": tree["frameTree"]["frame"]["id"], "url": url, "options": {"disableCache": false, "includeCredentials": false}})).await.ok()?;
+        let r = &r["resource"]; let s = r["stream"].as_str()?.to_string(); let mut out = vec![]; let mut whole = r["success"] == true && r["httpStatusCode"].as_f64() == Some(200.0);
+        while whole { let Ok(p) = self.cdp("IO.read", json!({"handle": s, "size": 65536})).await else { whole = false; break }; let d = p["data"].as_str().unwrap_or(""); if p["base64Encoded"] == true { out.extend(favicons::unbase64(d.as_bytes()).unwrap_or_default()) } else { out.extend_from_slice(d.as_bytes()) } if p["eof"] == true { break } whole = out.len() < MOST }
+        let _ = self.cdp("IO.close", json!({"handle": s})).await; (whole && !out.is_empty()).then_some(out)
+    }
+    /// Windows can't draw SVG icons, so the page's own engine does. As a picture it can't run scripts or load anything, and the page can't see it.
+    async fn draw_svg(self: &Rc<Self>, svg: &[u8]) -> Option<Vec<u8>> {
+        let js = format!(r#"new Promise(r => {{ const i = new Image; i.onload = () => {{ const c = document.createElement("canvas"), S = {0}, a = i.width || S, b = i.height || S, k = S / Math.max(a, b); c.width = c.height = S; c.getContext("2d").drawImage(i, (S - a * k) / 2, (S - b * k) / 2, a * k, b * k); r(c.toDataURL("image/png")) }}; i.onerror = () => r(""); i.src = "data:image/svg+xml;base64,{1}" }})"#, favicons::KEEP, favicons::base64(svg));
+        favicons::data_url(self.eval(js, 3000).await.ok()?.as_str()?)
     }
 
     fn on_new_window(&self, a: ICoreWebView2NewWindowRequestedEventArgs) {

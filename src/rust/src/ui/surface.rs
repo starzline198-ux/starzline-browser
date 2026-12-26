@@ -224,6 +224,8 @@ impl Ui<'_> {
     /// Tells screen readers about text that isn't a control.
     pub fn note(&mut self, s: &str, r: Rect) { self.add(El { rect: r, role: Role::Text, name: s.into(), ..Default::default() }) }
 
+    /// A website's icon. Nearly black ones get a light backing in the dark theme, or they'd disappear.
+    pub fn site_icon(&self, i: &crate::core::favicons::Picture, r: Rect, k: f32) { if self.p.dark && theme::is_murky(i) { self.pen.fill(r.inset(-1.5), 4.0, theme::Color::of((235, 238, 248)).fade(0.92 * k)) } self.pen.picture(i, r, k) }
     /// A square button with an icon in it, used across the toolbar and panels.
     pub fn icon_button(&mut self, r: Rect, icon: &'static str, size: f32, c: Color, e: El) {
         let id = e.id.clone(); let k = self.glide(&format!("h:{id}"), if self.is_hot(&id) && !e.off { 1.0 } else { 0.0 }, if self.is_hot(&id) { 80.0 } else { 140.0 }); let down = self.is_down(&id);

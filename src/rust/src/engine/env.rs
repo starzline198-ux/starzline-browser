@@ -3,7 +3,7 @@ use super::com::{h, text};
 use super::shield;
 use crate::core::{paths, settings};
 use crate::events::{Event, fire};
-use crate::exec::{Give, later};
+use crate::exec::{Give, later, spawn, within};
 use crate::ui::theme;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -62,7 +62,8 @@ pub fn mark_lost() { if ENV.take().is_some() { READY.with(|r| r.borrow_mut().cle
 
 pub fn colour((r, g, b): (u8, u8, u8)) -> COREWEBVIEW2_COLOR { COREWEBVIEW2_COLOR { A: 255, R: r, G: g, B: b } }
 
-pub async fn controller(window: HWND, private: bool) -> Result<(ICoreWebView2Controller, ICoreWebView2)> {
+/// `ours` is for our own pages, which have nothing to block and so don't wait for Shield.
+pub async fn controller(window: HWND, private: bool, ours: bool) -> Result<(ICoreWebView2Controller, ICoreWebView2)> {
     let e: ICoreWebView2Environment10 = environment().await?.cast()?;
     let o = unsafe { e.CreateCoreWebView2ControllerOptions()? };
     unsafe {
@@ -71,7 +72,8 @@ pub async fn controller(window: HWND, private: bool) -> Result<(ICoreWebView2Con
     }
     let c = ask!(CreateCoreWebView2ControllerCompletedHandler, |cb| e.CreateCoreWebView2ControllerWithOptions(window, &o, &cb))?.ok_or(windows::core::Error::from(E_ABORT))?;
     let v = unsafe { c.CoreWebView2()? }; let p = profile(&v)?;
-    if READY.with(|r| r.borrow_mut().insert(private)) { apply_settings(&p, private); if !private { shield::sync(p).await } }
+    if READY.with(|r| r.borrow_mut().insert(private)) { apply_settings(&p, private); if !private { spawn(shield::sync(p)) } }
+    if !private && !ours { within(3000, shield::settled()).await; }
     Ok((c, v))
 }
 pub fn profile(v: &ICoreWebView2) -> Result<ICoreWebView2Profile> { unsafe { v.cast::<ICoreWebView2_13>()?.Profile() } }

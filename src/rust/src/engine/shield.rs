@@ -20,6 +20,9 @@ pub async fn extensions(p: &ICoreWebView2Profile) -> windows::core::Result<Vec<I
 pub async fn add(p: &ICoreWebView2Profile, folder: &str) -> windows::core::Result<Option<ICoreWebView2BrowserExtension>> { let p: ICoreWebView2Profile7 = p.cast()?; let f = h(folder); ask!(ProfileAddBrowserExtensionCompletedHandler, |cb| p.AddBrowserExtension(&f, &cb)) }
 pub async fn remove(x: &ICoreWebView2BrowserExtension) -> windows::core::Result<()> { ask!(done BrowserExtensionRemoveCompletedHandler, |cb| x.Remove(&cb)) }
 
+/// Waits for the rules to be in place. Installing them takes seconds the very first time on a slow PC, and next to nothing after that.
+pub async fn settled() { while BUSY.get() { crate::exec::sleep(25).await } }
+
 /// Brings the engine's copy of the rules in line with the settings. One at a time; a change meanwhile runs it again.
 pub async fn sync(p: ICoreWebView2Profile) {
     if BUSY.replace(true) { AGAIN.set(true); return }

@@ -93,7 +93,7 @@ impl Address {
         for (n, i) in items.into_iter().enumerate() {
             use suggest::Kind::*; let r = Rect::new(5.0, 5.0 + n as f32 * 36.0, ui.w - 10.0, 36.0); let (win, it) = (w.clone(), i.clone());
             ui.row(r, n == self.selected.get(), El { id: format!("s{n}"), role: Role::Item, name: i.text.clone(), hand: true, press: Some(Rc::new(move |_| { let (win, it) = (win.clone(), it.clone()); let new = input::ctrl(); exec::post(move || win.address.pick(&win, it, new)) })), ..Default::default() });
-            let ir = Rect::new(r.x + 10.0, r.y, 16.0, r.h); let pic = if i.kind == Search { None } else { favicons::get(&i.url) }; match pic { Some(f) => ui.pen.picture(&f, ir.center(16.0, 16.0), 1.0), None => ui.pen.icon(match i.kind { Search => "search", History => "clock", Bookmark => "star", Tab => "app-window", Go => "globe" }, ir, 15.0, p.text2) }
+            let ir = Rect::new(r.x + 10.0, r.y, 16.0, r.h); let pic = if i.kind == Search { None } else { favicons::get(&i.url) }; match pic { Some(f) => ui.site_icon(&f, ir.center(16.0, 16.0), 1.0), None => ui.pen.icon(match i.kind { Search => "search", History => "clock", Bookmark => "star", Tab => "app-window", Go => "globe" }, ir, 15.0, p.text2) }
             let used = ui.line(&i.text, Rect::new(r.x + 38.0, r.y, (wide * 0.6).max(120.0).min(r.w - 48.0), r.h), font(13.5), p.text); let x = r.x + 48.0 + used; if r.right() - 10.0 - x > 20.0 && !i.detail.is_empty() { ui.line(&i.detail, Rect::new(x, r.y, r.right() - 10.0 - x, r.h), font(12.5), if i.kind == Tab { p.accent_text } else { p.text2 }); }
         }
     }

@@ -28,6 +28,7 @@ namespace Starzline.Engine
     sealed class Prompt
     {
         public string Icon, Text;
+        public bool Stays; // about the browser, not the page, so opening another page doesn't dismiss it
         public List<(string label, Action run, bool primary)> Buttons = new List<(string, Action, bool)>();
         public Action Dismissed;
     }
@@ -90,7 +91,7 @@ namespace Starzline.Engine
                 controller.IsVisible = false;
                 Window.PlaceWebView(this);
                 if (IsActive) Show();
-                if (navigate && Url != "") { internalAllowed = true; Core.Navigate(Url); }
+                if (navigate && Url != "") { await Task.WhenAny(watching, Task.Delay(1500)); if (closed || Core == null) return null; internalAllowed = true; Core.Navigate(Url); } // the typing watch has to be in place before the first page is
                 Notify(); return Core;
             }
             finally { creating = null; }
@@ -141,7 +142,7 @@ namespace Starzline.Engine
             };
             controller.GotFocus += (o, e) => Window.WebGotFocus();
             controller.MoveFocusRequested += (o, e) => { e.Handled = true; Later(() => Window.FocusChrome(e.Reason == CoreWebView2MoveFocusReason.Previous)); };
-            TrackTyping();
+            Core.FrameCreated += (o, e) => KeepFrame(e.Frame); watching = TrackTyping();
         }
 
         static void Later(Action a) => Dispatcher.CurrentDispatcher.BeginInvoke(a);
@@ -202,7 +203,7 @@ namespace Starzline.Engine
             internalAllowed = false;
             Core.Settings.IsWebMessageEnabled = toInternal;
             if (!e.IsRedirected) { UsingDevices = false; if (Omnibox.HostOf(e.Uri) != CertErrorHost) CertErrorHost = null; }
-            foreach (var p in Prompts.ToList()) Dismiss(p);
+            foreach (var p in Prompts.Where(p => !p.Stays).ToList()) Dismiss(p);
             Loading = true; Notify();
         }
 
@@ -299,7 +300,16 @@ namespace Starzline.Engine
 
         // Runs apart from the page's own scripts, so sites can't see or change it. It only remembers whether something was typed and not submitted.
         const string World = "starzline";
-        async void TrackTyping()
+        Task watching = Task.CompletedTask; readonly List<CoreWebView2Frame> frames = new List<CoreWebView2Frame>();
+        void KeepFrame(CoreWebView2Frame f) { frames.Add(f); f.Destroyed += (o, e) => frames.Remove(f); f.FrameCreated += (o, e) => KeepFrame(e.Frame); }
+        // Embedded pages (comment boxes, forms) can live in another process, so ask each one whether a field differs from how it was served.
+        const string FrameTyping = "[...document.querySelectorAll('textarea,input,[contenteditable=true]')].some(e=>e.isContentEditable?e.textContent.trim()!=='':(e.tagName==='TEXTAREA'||/^(text|search|email|url|tel|number|password)$/.test(e.type))&&e.value!==e.defaultValue)";
+        async Task<bool> FramesTypedAsync()
+        {
+            foreach (var f in frames.ToList()) try { if (f.IsDestroyed() == 0 && await Within(f.ExecuteScriptAsync(FrameTyping), 1500) == "true") return true; } catch (Exception ex) when (ex is InvalidOperationException || ex is System.Runtime.InteropServices.COMException) { frames.Remove(f); }
+            return false;
+        }
+        async Task TrackTyping()
         {
             try
             {
@@ -328,8 +338,9 @@ namespace Starzline.Engine
             if (State == TabState.Frozen) return true; // captured on the way into freezing; the page can't have changed since
             try
             {
-                var v = await EvalIsolatedAsync("({y:scrollY,d:typeof __szDirty==='function'&&__szDirty()})", 2000);
-                lastScroll = (double)v["y"]; frozenDirty = (bool)v["d"]; await ReadNavAsync(); return true;
+                var v = await EvalIsolatedAsync("({y:scrollY,d:typeof __szDirty==='function'?__szDirty():null})", 2000);
+                if (v["d"].Type != JTokenType.Boolean) return false; // not being watched: can't tell
+                var typed = (bool)v["d"] || await FramesTypedAsync(); lastScroll = (double)v["y"]; frozenDirty = typed; await ReadNavAsync(); return true;
             }
             catch (Exception ex) when (IsGone(ex) || ex is TimeoutException || ex is NullReferenceException || ex is ArgumentException) { return false; }
         }
@@ -369,7 +380,7 @@ namespace Starzline.Engine
 
         void DropView()
         {
-            var c = controller; controller = null; Core = null; frozenDirty = false;
+            var c = controller; controller = null; Core = null; frozenDirty = false; frames.Clear();
             try { c?.Close(); } catch (Exception ex) when (IsGone(ex)) { }
         }
 

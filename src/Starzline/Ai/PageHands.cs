@@ -106,7 +106,8 @@ S.sets=()=>{const sets=[],txt=(e,n)=>clean(e.innerText||e.textContent,n||400);
  return sets.sort((a,b)=>b.score-a.score).slice(0,6).map(({score,...s})=>s)};
 return 1})()";
 
-        public static async Task<JArray> DatasetsAsync(BrowserTab t) { await EnsureAsync(t); return (JArray)await t.EvalIsolatedAsync("__sz.sets()", 10000); }
+        // passed as text, which keeps the columns in the page's order
+        public static async Task<JArray> DatasetsAsync(BrowserTab t) { await EnsureAsync(t); return JArray.Parse((string)await t.EvalIsolatedAsync("JSON.stringify(__sz.sets())", 10000)); }
         public static async Task<string> ChooseAsync(BrowserTab t, int n, string value) { var e = await LocateAsync(t, n); await GlideAsync(t, e); return (string)await t.EvalIsolatedAsync("__sz.press();__sz.choose(" + n + "," + Newtonsoft.Json.JsonConvert.ToString(value) + ")"); }
     }
 }

@@ -37,7 +37,7 @@ namespace Starzline
                 if (!first) try { first = mutex.WaitOne(8000); } catch (AbandonedMutexException) { }
                 try { Native.SetCurrentProcessExplicitAppUserModelID("Starzline.Browser"); } catch { }
                 System.Runtime.ProfileOptimization.SetProfileRoot(AppPaths.Data); System.Runtime.ProfileOptimization.StartProfile("startup.jit");
-                return new App().Start(isPrivate, urls);
+                using (new Mutex(false, "StarzlineBrowserRunning")) return new App().Start(isPrivate, urls); // the name the installer looks for
             }
         }
 
@@ -68,7 +68,7 @@ namespace Starzline
                 foreach (var sw in had) Restore(sw); foreach (var u in urls) Windows[0].OpenTab(Omnibox.Resolve(u).Url, true); return;
             }
             var win = OpenWindow(false, urls.Count > 0 ? Omnibox.Resolve(urls[0]).Url : set.startup == "home" ? null : "starzline://newtab/"); foreach (var u in urls.Skip(1)) win.OpenTab(Omnibox.Resolve(u).Url, false);
-            if (had.Count > 0 && !prev.clean) win.ActiveTab.Ask(new Prompt { Icon = "history", Text = "Starzline didn't close properly last time.", Buttons = { ("Restore tabs", () => { foreach (var sw in had) Restore(sw); }, true) } });
+            if (had.Count > 0 && !prev.clean) win.ActiveTab.Ask(new Prompt { Stays = true, Icon = "history", Text = "Starzline didn't close properly last time.", Buttons = { ("Restore tabs", () => { foreach (var sw in had) Restore(sw); }, true) } });
         }
 
         static void Restore(SavedWindow sw)

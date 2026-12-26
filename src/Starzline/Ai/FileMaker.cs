@@ -20,13 +20,13 @@ namespace Starzline.Ai
 
         public static string SafeName(string name, string ext)
         {
-            name = Regex.Replace(Path.GetFileNameWithoutExtension((name ?? "").Replace('/', '-').Replace('\\', '-')), "[<>:\"|?*\\x00-\\x1f]", "").Trim(' ', '.'); if (name.Length > 80) name = name.Substring(0, 80).Trim();
+            name = Regex.Replace(Regex.Replace(name ?? "", @"[/\\]", "-"), "[<>:\"|?*\\x00-\\x1f]", ""); name = Path.GetFileNameWithoutExtension(name).Trim(' ', '.', '-'); if (name.Length > 80) name = name.Substring(0, 80).Trim();
             if (name == "" || Regex.IsMatch(name, @"^(con|prn|aux|nul|com\d|lpt\d)$", RegexOptions.IgnoreCase)) name = "Orb file"; return name + "." + ext;
         }
 
         public static MadeFile FromText(string name, string content)
         {
-            var ext = Path.GetExtension(name ?? "").TrimStart('.').ToLowerInvariant(); if (!TextTypes.Contains(ext)) { if (ext != "" && ext.Length < 6) throw new InvalidOperationException("Text files can be .txt, .md, .csv, .json or .html. For Excel, use save_data."); ext = "txt"; }
+            var ext = Regex.Match(name ?? "", @"\.([A-Za-z0-9]+)\s*$").Groups[1].Value.ToLowerInvariant(); if (!TextTypes.Contains(ext)) { if (ext != "" && ext.Length < 6) throw new InvalidOperationException("Text files can be .txt, .md, .csv, .json or .html. For Excel, use save_data."); ext = "txt"; }
             return new MadeFile { Name = SafeName(name, ext), Bytes = Utf8(content, ext == "csv"), About = Core.Shell.Size(Encoding.UTF8.GetByteCount(content)) };
         }
 

@@ -30,6 +30,16 @@ namespace Starzline.UI
             MouseLeave += (s, e) => { if (frozenWidth > 0) { frozenWidth = 0; Arrange(160); } };
         }
 
+        // screen readers get the tabs in the order they appear, not the order they were made
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new StripPeer(this);
+        sealed class StripPeer : System.Windows.Automation.Peers.FrameworkElementAutomationPeer
+        {
+            readonly TabStrip s; public StripPeer(TabStrip s) : base(s) { this.s = s; }
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() => System.Windows.Automation.Peers.AutomationControlType.Tab;
+            protected override string GetNameCore() => "Tabs"; protected override bool IsControlElementCore() => true; protected override bool IsContentElementCore() => true;
+            protected override List<System.Windows.Automation.Peers.AutomationPeer> GetChildrenCore() => s.window.Tabs.Where(s.views.ContainsKey).Select(t => CreatePeerForElement(s.views[t])).ToList();
+        }
+
         public void Add(BrowserTab t)
         {
             var v = new TabView(window, t) { Width = 0, Height = ActualHeight > 0 ? ActualHeight : 38 }; views[t] = v; Children.Add(v);
@@ -56,7 +66,7 @@ namespace Starzline.UI
         }
 
         public void Arrange(int ms, BrowserTab reveal = null)
-        {
+        { (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(this))?.InvalidatePeer();
             if (ActualWidth <= 0) return; var w = frozenWidth > 0 ? Math.Min(frozenWidth, TabWidth()) : TabWidth(); double x = 0; var spots = new List<(TabView v, double x, double w)>();
             foreach (var t in window.Tabs) { if (!views.TryGetValue(t, out var v)) continue; var tw = t.Pinned ? PinnedWidth : w; spots.Add((v, x, tw)); x += tw + Gap; }
             contentWidth = Math.Max(0, x - Gap); var over = Math.Max(0, contentWidth - ActualWidth);

@@ -18,7 +18,8 @@ $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]; $C
 function Tops { $A::RootElement.FindAll($T::Children, (New-Object $C $A::ProcessIdProperty, $ProcessId)) }
 function Mains { Tops | Where-Object { $_.Current.Name -match 'Starzline' } }
 # walks only our own controls, never into web content
-function Find($name, $prop) { $c = New-Object $C $prop, $name; foreach ($w in Tops) { $e = Dig $w $c 0; if ($e) { return $e } }; $null }
+$notText = New-Object Windows.Automation.NotCondition (New-Object $C $A::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+function Find($name, $prop, [switch]$control) { $c = New-Object $C $prop, $name; if ($control) { $c = New-Object Windows.Automation.AndCondition $c, $notText, (New-Object Windows.Automation.NotCondition (New-Object $C $A::ClassNameProperty, 'StarzlineTab')) } foreach ($w in Tops) { $e = Dig $w $c 0; if ($e) { return $e } }; $null }
 $walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automation.PropertyCondition $A::FrameworkIdProperty, 'WPF')
 function Dig($e, $c, $d) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen) { return $n }; $r = Dig $n $c ($d+1); if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
 function All($e, $out) { $n = $walker.GetFirstChild($e); while ($n) { try { $out.Add($n) | Out-Null; All $n $out } catch {}; $n = $walker.GetNextSibling($n) } }
@@ -28,7 +29,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   $r = @{ ok = $true }
   try { $m = $line | ConvertFrom-Json
     switch ($m.do) {
-      'click' { $e = Need $m; $p=$null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select() } elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) { $p.Expand() } else { throw 'not clickable' } }
+      'click' { $e = if ($m.name) { Find $m.name $A::NameProperty -control }; if (-not $e) { $e = Need $m }; $p=$null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select() } elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) { $p.Expand() } else { throw 'not clickable' } }
       'has' { $r.v = [bool](Find $m.name $A::NameProperty) }
       'enabled' { $r.v = (Need $m).Current.IsEnabled }
       'value' { $r.v = (Need $m).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }

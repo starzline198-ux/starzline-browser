@@ -1,0 +1,43 @@
+using System; using System.Collections.Generic; using System.IO; using System.IO.Compression; using System.Linq; using System.Text; using Newtonsoft.Json.Linq; using Starzline.Ai; using Starzline.Core; using Starzline.Import;
+
+static class Program
+{
+    static int bad, good; static void Test(string name, Action a) { try { a(); good++; Console.WriteLine("ok    " + name); } catch (Exception ex) { bad++; Console.WriteLine("FAIL  " + name + "\n      " + ex.Message); } }
+    static void Same<T>(T want, T got, string about = "") { if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception(about + " wanted <" + want + "> but got <" + got + ">"); } static void True(bool ok, string about) { if (!ok) throw new Exception(about); }
+    static void Throws(Action a, string about) { try { a(); } catch { return; } throw new Exception(about + " was accepted"); }
+
+    [STAThread] static int Main(string[] args)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "starzline-unit-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir); AppPaths.Init(dir); Settings.Load(); Bookmarks.Load(); History.Open(); Downloads.Load();
+        Test("address bar: what is an address and what is a search", () =>
+        {
+            foreach (var (t, search, url) in new[] { ("example.com", false, "https://example.com"), ("http://example.com/a b", false, "http://example.com/a"), ("localhost:3000", false, "http://localhost:3000"), ("192.168.1.1", false, "http://192.168.1.1"), ("how tall is everest", true, ""), ("what is node.js", true, ""), ("node.js", true, ""), ("3.14", true, ""), ("cats", true, ""), ("c# tutorial", true, ""), ("example.com cheap flights", true, ""), ("bbc.co.uk/news", false, "https://bbc.co.uk/news"), ("مرحبا بالعالم", true, ""), ("starzline://settings", false, "starzline://settings"), ("site:example.com lamps", true, "") })
+            { var r = Omnibox.Resolve(t); Same(search, r.IsSearch, "“" + t + "” as a search:"); if (!search) True(r.Url.StartsWith(url), t + " went to " + r.Url); else True(r.Url.StartsWith("https://www.google.com/search?"), t + " went to " + r.Url); }
+            Same("https://www.example.com/", Omnibox.Resolve("example", true).Url.TrimEnd('/') + "/", "Ctrl+Enter:");
+        });
+        Test("address bar: script addresses never run", () => { foreach (var t in new[] { "javascript:alert(1)", " JavaScript:alert(1)", "vbscript:x", "data:text/html,<script>1</script>" }) { var u = Omnibox.Resolve(t).Url; True(!u.TrimStart().StartsWith("javascript", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("vbscript") && !u.StartsWith("data:"), t + " became " + u); } });
+        Test("searches are encoded", () => True(Omnibox.Resolve("a&b=c #1 +2").Url.Contains("a%26b%3Dc"), Omnibox.Resolve("a&b=c #1 +2").Url));
+        Test("suggestions never send addresses or emails", () => { True(!Suggest.MaySend("me@example.com"), "email sent"); True(!Suggest.MaySend("https://bank.example/x"), "address sent"); True(Suggest.MaySend("lamps"), "words not sent"); });
+        Test("settings refuse nonsense", () => { Throws(() => Settings.Set("theme", "pink"), "a made-up theme"); Throws(() => Settings.Set("nothing", 1), "a made-up setting"); Settings.Set("suspendMinutes", 0); Same(1, Settings.Current.suspendMinutes, "shortest timer:"); Settings.Set("theme", "dark"); Settings.Flush(); True(File.ReadAllText(AppPaths.File("settings.json")).Contains("dark"), "not saved"); });
+        Test("a damaged file falls back to the backup", () => { var p = AppPaths.File("x.json"); var f = new JsonFile<SettingsData>(p); f.Value.theme = "light"; f.Changed(); f.Flush(); f.Value.theme = "dark"; f.Changed(); f.Flush(); File.WriteAllText(p, "{\"theme\":\"da"); True(new JsonFile<SettingsData>(p).Value.theme != "system", "settings were lost"); });
+        Test("bookmarks: add, move, edit, search, and out and back through a file", () =>
+        {
+            var folder = Bookmarks.Add("Work <&>", null, "bar"); var b = Bookmarks.Add("Docs \"one\"", "https://docs.example/?a=1&b=2", "bar"); Bookmarks.Move(b.id, folder.id, 0); Same(folder.id, Bookmarks.ParentOf(b.id).id); Throws(() => { Bookmarks.Move(folder.id, folder.id, 0); if (Bookmarks.Find(folder.id) != null) throw new Exception(); }, "a folder inside itself"); Same(1, Bookmarks.Search("docs", 10).Count);
+            var back = Bookmarks.ParseHtml(Bookmarks.ToHtml()); IEnumerable<Bookmark> Walk(Bookmark x) => new[] { x }.Concat((x.children ?? new List<Bookmark>()).SelectMany(Walk)); True(Walk(back).Any(x => x.url == b.url && x.title == b.title), "bookmark lost in the file"); True(Walk(back).Any(x => x.IsFolder && x.title == "Work <&>"), "folder lost"); Bookmarks.Remove(folder.id); Same(null, Bookmarks.ByUrl(b.url));
+        });
+        Test("history: search, days, delete, clear", () => { History.Add("https://a.example/lamp", "Big lamp", true); History.Add("https://b.example/", "Chairs", false); Same(1, History.Search("lamp", 0, 0, 10, 0).Count); Same(1, History.Search("LAMP big", 0, 0, 10, 0).Count, "two words:"); History.Search("%", 0, 0, 10, 0); History.DeleteVisit(History.Search("lamp", 0, 0, 10, 0)[0].id); Same(0, History.Search("lamp", 0, 0, 10, 0).Count); Same(0, History.Suggest("lamp", 5).Count, "still suggested:"); History.Clear(0, 0); Same(0, History.Recent(10).Count); True(!History.Recordable("starzline://settings/"), "browser pages recorded"); });
+        Test("downloads never overwrite", () => { File.WriteAllText(Path.Combine(dir, "a.txt"), "1"); var p = Downloads.FreePath(dir, "a.txt"); True(p != Path.Combine(dir, "a.txt") && p.StartsWith(dir), p); True(Downloads.FreePath(dir, "..\\..\\evil.txt").StartsWith(dir), "escaped the folder"); });
+        Test("Orb's files: names, types and formulas", () =>
+        {
+            foreach (var n in new[] { "..\\..\\x", "C:\\Windows\\x", "con", "a/b", "", "x\u0000y" }) { var s = FileMaker.SafeName(n, "csv"); True(s.EndsWith(".csv") && s.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && !s.StartsWith(".."), n + " became " + s); } foreach (var e in new[] { "run.bat", "x.exe", "x.ps1", "x.lnk" }) Throws(() => FileMaker.FromText(e, "x"), e);
+            var rows = new List<JObject> { new JObject { ["Name"] = "=HYPERLINK(\"http://x\")", ["Price"] = "-4.5", ["Note"] = "a,\"b\"\nc" }, new JObject { ["Name"] = "Zoë <b>", ["Price"] = "007", ["Extra"] = "\u0001x" } }; var csv = Encoding.UTF8.GetString(FileMaker.FromRows("t", "csv", rows, null).Bytes); True(csv.Contains("'=HYPERLINK"), "formula left live"); True(csv.Contains(",-4.5,"), "a number was changed");
+            using (var z = new ZipArchive(new MemoryStream(FileMaker.FromRows("t", "xlsx", rows, null).Bytes))) { foreach (var e in z.Entries) using (var r = e.Open()) System.Xml.Linq.XDocument.Load(r); using (var r = new StreamReader(z.GetEntry("xl/worksheets/sheet1.xml").Open())) { var x = r.ReadToEnd(); True(!x.Contains("<f>"), "has formulas"); True(x.Contains(">007<") && !x.Contains("<v>007"), "leading zeros lost"); } } JArray.Parse(Encoding.UTF8.GetString(FileMaker.FromRows("t", "json", rows, new List<string> { "price" }).Bytes));
+        });
+        if (args.Length > 0) Test("moving in from Chrome and Firefox", () =>
+        {
+            var found = BrowserImport.Find(Path.Combine(args[0], "local"), Path.Combine(args[0], "roaming")); var c = found.First(x => x.browser == "Google Chrome"); var r = BrowserImport.Run(c, true, true, true, true); Same(0, r.problems.Count, string.Join(" ", r.problems)); Same(3, r.bookmarks, "Chrome bookmarks:"); Same(3, r.history, "Chrome visits:"); True(History.Search("Visited alpha é", 0, 0, 5, 0).Count == 1, "title lost"); True(Math.Abs(History.Recent(1)[0].time - History.Now) < 600000, "visit times are wrong"); True(Bookmarks.ByUrl("https://example.org/soup") != null && Bookmarks.ParentOf(Bookmarks.ByUrl("https://example.org/soup").id).title == "Recipes", "folder lost");
+            var again = BrowserImport.Run(c, true, true, true, false); Same(0, again.bookmarks, "bookmarks doubled:"); Same(0, again.history, "visits doubled:"); var f = BrowserImport.Run(found.First(x => x.firefox), true, true, true, false); Same(1, f.bookmarks, "Firefox bookmarks:"); Same(1, f.history, "Firefox visits:"); True(!Directory.GetDirectories(dir, "import-*").Any(), "temporary copies left behind");
+        });
+        History.Close(); var log = File.Exists(AppPaths.File("starzline.log")) ? File.ReadAllText(AppPaths.File("starzline.log")) : ""; if (log != "") Console.WriteLine("log: " + log); try { Directory.Delete(dir, true); } catch { } Console.WriteLine(good + " passed, " + bad + " failed"); Environment.Exit(bad); return bad;
+    }
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework><OutputType>Exe</OutputType><AssemblyName>Starzline.Tests</AssemblyName><LangVersion>latest</LangVersion><PlatformTarget>x64</PlatformTarget><UseWPF>true</UseWPF><OutputPath>bin/</OutputPath><AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the built program itself, so the tests run exactly what ships -->
+    <Reference Include="../../src/Starzline/bin/Release/Starzline.exe" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
+    <Reference Include="System.IO.Compression" />
+  </ItemGroup>
+</Project>

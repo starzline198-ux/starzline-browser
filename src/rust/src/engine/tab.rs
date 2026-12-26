@@ -67,6 +67,8 @@ pub struct Tab {
 const CHAT: &[&str] = &["web.whatsapp.com", "messenger.com", "web.telegram.org", "discord.com", "app.slack.com", "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "messages.google.com", "chat.google.com", "web.snapchat.com"];
 const WORLD: &str = "starzline";
 const WATCH: &str = "(()=>{let d=false;addEventListener('input',e=>{if(e.isTrusted&&e.target&&e.target.type!=='range')d=true},true);addEventListener('submit',()=>{d=false},true);globalThis.__szDirty=()=>d})()";
+/// The same watch for a page that started before it was in place, as happens on a slow PC. Anything already typed counts as unsent.
+const WATCH_LATE: &str = "(()=>{if(typeof __szDirty==='function')return true;const t=e=>e&&(e.isContentEditable?!!e.innerText.trim():/^(INPUT|TEXTAREA)$/.test(e.tagName)&&!/^(hidden|button|submit|reset|image|checkbox|radio|range|color|file)$/.test(e.type)&&!!e.value);let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;let d=t(a)||[...document.querySelectorAll('input,textarea')].some(e=>t(e)&&e.value!==e.defaultValue);addEventListener('input',e=>{if(e.isTrusted&&e.target&&e.target.type!=='range')d=true},true);addEventListener('submit',()=>{d=false},true);globalThis.__szDirty=()=>d;return true})()";
 /// Embedded pages (comment boxes, forms) can live in another process, so each is asked whether a field differs from how it was served.
 const FRAME_TYPING: &str = "[...document.querySelectorAll('textarea,input,[contenteditable=true]')].some(e=>e.isContentEditable?e.textContent.trim()!=='':(e.tagName==='TEXTAREA'||/^(text|search|email|url|tel|number|password)$/.test(e.type))&&e.value!==e.defaultValue)";
 
@@ -228,7 +230,7 @@ impl Tab {
         if !ok && let Some(rest) = g.as_deref().and_then(|g| g.strip_prefix("https://")) && [COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE].contains(&status) {
             if let Some(c) = self.core() { let _ = unsafe { c.Navigate(&h(&format!("http://{rest}"))) }; } return // typed without a scheme, and the site has no https
         }
-        if ok { self.notice_account() }
+        if ok { self.notice_account(); let me = self.rc(); spawn(async move { for _ in 0..3 { if !me.awake() || me.closed.get() || me.loading.get() || me.eval(WATCH_LATE.into(), 6000).await.is_ok() { return } crate::exec::sleep(1500).await } }) }
         let y = self.restore_scroll.get();
         if ok && y > 0.0 { self.restore_scroll.set(0.0); if let Some(c) = self.core() { let _ = unsafe { c.ExecuteScript(&h(&format!("scrollTo({{top:{y:.0},behavior:'instant'}})")), None) }; } }
         self.notify(); session::changed();

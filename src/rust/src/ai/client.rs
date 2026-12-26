@@ -21,9 +21,10 @@ use windows::core::PCWSTR;
 #[derive(Clone, Copy)]
 pub struct Provider { pub id: &'static str, pub name: &'static str, pub url: &'static str, pub model: &'static str, pub needs_key: bool }
 /// OpenRouter's free models, best first. It moves down the list when one is busy. The last picks any free model, which can be a weak one.
-const BEST: [&str; 3] = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"];
+const BEST: [&str; 2] = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free"]; // never "openrouter/free", which picks any model, weak ones included
 pub const PROVIDERS: &[Provider] = &[
     Provider { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", model: BEST[0], needs_key: true }, Provider { id: "freellmapi", name: "FreeLLMAPI on this PC", url: "http://localhost:3001/v1", model: "auto", needs_key: true },
+    Provider { id: "nvidia", name: "NVIDIA", url: "https://integrate.api.nvidia.com/v1", model: "moonshotai/kimi-k3.1-pro", needs_key: true },
     Provider { id: "gemini", name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-helium", needs_key: true },
     Provider { id: "ollama", name: "Ollama on this PC", url: "http://localhost:11434/v1", model: "qwen3:4b", needs_key: false }, Provider { id: "custom", name: "Custom", url: "", model: "", needs_key: false },
 ];
@@ -90,7 +91,7 @@ impl Answer {
 
 /// Sends the conversation and streams words back. Returns the finished message, with any tools it wants used.
 pub async fn chat(messages: Value, tools: Value, on_text: Rc<dyn Fn(&str)>, stop: &Stop) -> Res<Value> {
-    let mut body = json!({"model": model(), "messages": messages, "tools": tools, "stream": true}); if provider().id == "openrouter" { if model() == BEST[0] { body["models"] = json!(BEST) } body["provider"] = json!({"sort": "throughput"}); body["reasoning"] = json!({"effort": "low"}) } // ask for the fastest host, and less thinking aloud
+    let mut body = json!({"model": model(), "messages": messages, "tools": tools, "stream": true}); if provider().id == "openrouter" { if model() == BEST[0] { body["models"] = json!(BEST) } body["provider"] = json!({"sort": "throughput"}); body["reasoning"] = json!({"effort": "medium"}) } // ask for the fastest host; "low" was quicker but lost track of what was asked
     let c = call("/chat/completions", Some(body))?; thread_local! { static SHOW: RefCell<Option<Rc<dyn Fn(&str)>>> = const { RefCell::new(None) }; } SHOW.with(|s| *s.borrow_mut() = Some(on_text)); let s = stop.clone();
     let work = background(move || {
         let mut a = Answer::default(); let mut rest = vec![]; let mut raw = vec![]; let mut last = Instant::now() - Duration::from_secs(1);

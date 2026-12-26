@@ -25,6 +25,12 @@ test("looks inside the open site instead of searching the web for it", async () 
   await ask("what is the harmony formula on this site"); await until(() => heard.length === from + 3, "three requests"); const first = heard[from].messages.at(-1).content; assert.ok(first.includes("Face Lab at " + s.url("/face")), first); assert.ok(!first.includes("secret123"), "the private part of the address was sent");
   assert.match(heard[from + 1].messages.at(-1).content, /^Not searched/); assert.equal((await b.tabs()).length, tabs); const found = last(); assert.match(found, /harmonyScore\(r\)\{return 100-40/); assert.match(found, /worked out from three ratios/); assert.ok(!s.seen.some(x => x.path === "/face/logout"), "logged out"); assert.ok(s.seen.filter(x => x.path === "/face/method").every(x => !x.cookie), "cookies sent");
 });
+test("checks the open page first even when the question doesn't name it, and still searches when asked", async () => {
+  await idle(); await b.click("New chat"); let from = heard.length; const tabs = (await b.tabs()).length; script = [["web_search", { query: "harmony metrics" }], ["read_page", {}], "Here they are."];
+  await ask("give me a list of all these front and side metrics and what they scored"); await until(() => heard.length === from + 3, "three requests"); assert.match(heard[from + 1].messages.at(-1).content, /^Not searched/); assert.equal((await b.tabs()).length, tabs, "a tab was opened");
+  assert.match(heard[from].messages[0].content, /# Where to look, in this order/);
+  await idle(); from = heard.length; script = [["web_search", { query: "weather" }], "Sunny."]; await ask("search the web for the weather"); await until(() => heard.length === from + 2, "the search"); assert.doesNotMatch(heard[from + 1].messages.at(-1).content, /^Not searched/);
+});
 test("remembers what was asked when a request fails", async () => {
   await idle(); const from = heard.length; broken = 1; await ask("remember the number 4817"); await until(() => has("overloaded"), "the error").catch(() => {}); await idle(); script = ["4817."]; await ask("which number was it"); await until(() => heard.length >= from + 2, "second request"); const m = heard.at(-1).messages.map(x => x.content).join("\n"); assert.match(m, /remember the number 4817/); assert.match(m, /interrupted/);
 });

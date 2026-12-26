@@ -1,3 +1,4 @@
+import { WALLS, wallUrl } from "./walls.js";
 import { call, dialog, favicon, field, go, h, icon, iconButton, input, link, newTab, oops, segmented, show, star, toggle, type Init, type Settings, type Shortcut } from "./ui.js";
 
 const { settings: first, isPrivate, engine } = await call<Init>("init");
@@ -70,23 +71,30 @@ function googleApps() {
 const shutApps = () => { if (apps) googleApps(); };
 document.addEventListener("click", e => { if (apps && !apps.contains(e.target as Node)) shutApps(); }); document.addEventListener("keydown", e => { if (e.key === "Escape" && apps) { shutApps(); document.querySelector<HTMLElement>(".apps button")?.focus(); } });
 
-function customise() {
-  if (sheet) { sheet.remove(); sheet = null; return; }
-  const pick = async (b: string) => { if (b === "image") { try { if (!await call("background.pick")) return; s = await call<Settings>("settings.get"); } catch (e) { oops(e); return; } } else await set("background", b); draw(); sheet = null; customise(); };
-  const opt = (t: string, c: HTMLElement) => h("div", { class: "opt" }, h("span", null, t), c), flip = (k: "showClock" | "showRecent" | "showBookmarks", t: string) => opt(t, toggle(s[k], t, async v => { await set(k, v); draw(); }));
+const shutSheet = () => { sheet?.remove(); sheet = null; };
+document.addEventListener("pointerdown", e => { const t = e.target as Element; if (sheet && !sheet.contains(t) && !t.closest("footer,dialog")) shutSheet(); }); document.addEventListener("keydown", e => { if (e.key === "Escape" && sheet) { shutSheet(); document.querySelector<HTMLElement>("footer button")?.focus(); } });
+function customise() { if (sheet) shutSheet(); else { sheet = panel(); document.body.append(sheet); sheet.querySelector<HTMLElement>("button")?.focus({ preventScroll: true }); } }
+let photo = Date.now();
+function panel() {
+  const pick = async (b: string) => { if (b === "image") { try { if (!await call("background.pick")) return; photo = Date.now(); s = await call<Settings>("settings.get"); } catch (e) { oops(e); return; } } else await set("background", b); draw(); if (sheet) { const old = sheet, y = old.scrollTop; sheet = panel(); old.replaceWith(sheet); sheet.scrollTop = y; sheet.querySelector<HTMLElement>(".swatch[aria-checked=true]")?.focus({ preventScroll: true }); } };
+  const opt = (t: string, c: HTMLElement) => h("div", { class: "opt" }, h("span", null, t), c), flip = (k: "showClock" | "showRecent" | "showBookmarks", t: string) => { const b = toggle(s[k], t, async v => { await set(k, v); draw(); }), o = opt(t, b); o.classList.add("tap"); o.addEventListener("click", e => { if (!b.contains(e.target as Node)) b.click(); }); return o; };
+  const swatch = (v: string, t: string, face: HTMLElement) => h("button", { class: "swatch", type: "button", role: "radio", "aria-checked": String(s.background === v), on: { click: () => void pick(v) } }, face, t);
   const dim = h("input", { type: "range", min: "0", max: "80", value: String(s.backgroundDim), "aria-label": "Darken photo", style: { accentColor: "var(--accent)" }, on: { input: () => { const d = document.querySelector<HTMLElement>(".dim"); if (d) d.style.opacity = String(+dim.value / 100); }, change: () => void set("backgroundDim", +dim.value) } });
-  sheet = h("div", { class: "sheet", role: "dialog", "aria-label": "Customise this page" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Customise"), iconButton("x", "Close", customise)),
-    h("div", { class: "swatches", role: "radiogroup", "aria-label": "Background" }, ...([["sky", "Night sky"], ["plain", "Plain"], ["dusk", "Dusk"], ["tide", "Tide"], ["moss", "Moss"], ["image", "Your photo"]] as const).map(([v, t]) => h("button", { class: "swatch", type: "button", role: "radio", "aria-checked": String(s.background === v), on: { click: () => void pick(v) } }, h("i", { "data-s": v }, v === "image" ? icon("image", 20) : null), t))),
+  return h("div", { class: "sheet", role: "dialog", "aria-label": "Customise this page" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Customise"), iconButton("x", "Close", shutSheet)),
+    h("div", { class: "swatches", role: "radiogroup", "aria-label": "Background" }, ...([["sky", "Night sky"], ["plain", "Plain"], ["dusk", "Dusk"], ["tide", "Tide"], ["moss", "Moss"], ["image", "Your photo"]] as const).map(([v, t]) => swatch(v, t, h("i", { "data-s": v }, v === "image" ? icon("image", 20) : null)))),
+    ...WALLS.length ? [h("h3", { class: "soft" }, "Wallpapers"), h("div", { class: "swatches", role: "radiogroup", "aria-label": "Wallpapers" }, ...WALLS.map(w => swatch(w.id, w.name, h("i", { style: { background: `url(/walls/${w.id}-s.webp) center/cover` } }))))] : [],
     s.background === "image" ? opt("Darken photo", dim) : null, flip("showClock", "Clock and date"), flip("showRecent", "Recently visited"), flip("showBookmarks", "Bookmarks"),
     opt("Theme", segmented(s.theme, [["system", "Auto"], ["light", "Light"], ["dark", "Dark"]], "Theme", async v => { await set("theme", v); location.reload(); })));
-  document.body.append(sheet);
 }
 
 const page = h("div", { class: "nt" });
 async function draw() {
-  const bg = isPrivate ? "sky" : s.background, onColour = ["dusk", "tide", "moss", "image"].includes(bg); page.dataset.bg = bg; page.className = "nt" + (bg === "image" ? " photoed" : "") + (onColour ? " onphoto" : "");
+  const wall = isPrivate ? undefined : WALLS.find(w => w.id === s.background), bg = isPrivate ? "sky" : wall ? "image" : s.background, onColour = ["dusk", "tide", "moss", "image"].includes(bg); page.dataset.bg = bg; page.className = "nt" + (bg === "image" ? " photoed" : "") + (onColour ? " onphoto" : "");
   const back: HTMLElement[] = []; let sky: HTMLCanvasElement | null = null;
-  if (bg === "image") back.push(h("img", { class: "photo", src: "/background?" + Date.now(), alt: "" }), h("div", { class: "dim", style: { opacity: String(s.backgroundDim / 100) } })); else back.push(h("div", { class: "skyfill" }), h("div", { class: "ground" }));
+  if (bg === "image") {
+    // the picture already on screen is kept, so changing something else never makes it blink
+    const src = wall ? wallUrl(wall) : "/background?" + photo, old = page.querySelector<HTMLImageElement>("img.photo"); back.push(old?.getAttribute("src") === src ? old : h("img", { class: "photo" + (wall?.pixel ? " pixel" : ""), src, alt: "" }), h("div", { class: "dim", style: { opacity: String(wall ? wall.veil : s.backgroundDim / 100) } }));
+  } else back.push(h("div", { class: "skyfill" }), h("div", { class: "ground" }));
   if (bg === "sky") back.push(sky = h("canvas"));
   if (isPrivate) {
     page.replaceChildren(...back, h("div", { class: "line" }), h("div", { class: "above" }, h("h1", null, "Private window")), searchBar(),

@@ -1,0 +1,17 @@
+import { test, before, after } from "node:test"; import assert from "node:assert/strict"; import { Browser, site, until, sleep } from "./harness.mjs";
+let b, s; before(async () => { s = await site(); }); after(async () => { await b?.stop().catch(() => {}); b?.clean(); s.close(); });
+const size = p => p.evaluate(() => Math.round(devicePixelRatio * 100)), has = name => b.ui("has", { name });
+test("a site keeps its zoom, in new tabs and after closing Starzline, and other sites don't get it", async () => {
+  b = await new Browser().start([s.url("/one")]); let p = await b.page("/one"); await sleep(500); const usual = await size(p); await b.ui("keys", { keys: "ctrl+plus" }); await until(async () => await size(p) > usual, "zoomed in"); const big = await size(p); assert.ok(Math.abs(big / usual - 1.1) < 0.02, `${usual} then ${big}`); await until(() => has("Zoom 110%"), "shown in the address bar");
+  await p.goto(s.url("/two")); await sleep(500); assert.equal(await size(p), big, "kept on the next page"); b.open(s.url("/three")); const q = await b.page("/three"); await until(async () => await size(q) === big, "kept in a new tab"); await q.goto(s.url("/four").replace("127.0.0.1", "localhost")); await sleep(500); assert.equal(await size(q), usual, "another site is left alone");
+  await b.stop(); b = await new Browser(b.dir).start([s.url("/five")]); p = await b.page("/five"); await until(async () => await size(p) === big, "kept after closing"); await b.ui("keys", { keys: "ctrl+0" }); await until(async () => await size(p) === usual, "back to normal"); await until(async () => !await has("Zoom 110%"), "gone from the address bar");
+});
+test("a page zoom chosen in Settings applies everywhere", async () => {
+  await b.click("Settings"); const set = await b.page("starzline://settings"), p = await b.page("/five"), usual = await size(p); await b.call(set, "settings.set", { key: "pageZoom", value: 1.25 }); await until(async () => Math.abs(await size(p) / usual - 1.25) < 0.02, "bigger"); await assert.rejects(b.call(set, "settings.set", { key: "zoom", value: { "x.com": 2 } })); await b.call(set, "settings.set", { key: "pageZoom", value: 1 }); await until(async () => await size(p) === usual, "back");
+});
+test("the Customise panel closes with one press of X after changing the wallpaper, and everything in it shows a finger", async () => {
+  b.open("starzline://newtab/"); const p = await b.page("starzline://newtab"); const sheets = () => p.evaluate(() => document.querySelectorAll(".sheet").length); const open = () => p.click("footer button"); await open();
+  for (const w of ["dusk", "tide", "plain"]) { await p.click(`.swatch:has([data-s=${w}])`); await until(() => p.evaluate(w => document.querySelector(`.swatch:has([data-s=${w}])`)?.getAttribute("aria-checked") === "true", w), w); assert.equal(await sheets(), 1, "one panel, not a pile"); }
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll(".sheet button,.sheet .tap")].filter(e => getComputedStyle(e).cursor !== "pointer").map(e => e.outerHTML.slice(0, 80))), []); await p.click(".sheet [aria-label=Close]"); assert.equal(await sheets(), 0, "closed at once");
+  await open(); await p.press("Escape").catch(() => p.keyboard?.press("Escape")); await until(async () => await sheets() === 0, "Escape"); await open(); await p.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))); assert.equal(await sheets(), 0, "a press outside closes it");
+});

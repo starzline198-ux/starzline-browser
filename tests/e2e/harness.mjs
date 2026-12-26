@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const EXE = process.env.STARZLINE_EXE ?? join(here, "../../src/rust/target/release/Starzline.exe");
 const DESK = join(tmpdir(), "starzline-desk.exe"), desk = "StarzlineTests" + process.pid;
 try { execFileSync("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", ["/nologo", "/out:" + DESK, join(here, "Desk.cs").replaceAll("/", "\\")], { stdio: "ignore" }); } catch { if (!existsSync(DESK)) throw new Error("couldn't build the test launcher"); }
-const hidden = (pidFile, cmd, args, o) => process.env.VISIBLE ? spawn(cmd, args, o) : spawn(DESK, [desk, pidFile, cmd, ...args], o);
+export const hidden = (pidFile, cmd, args, o) => process.env.VISIBLE ? spawn(cmd, args, o) : spawn(DESK, [desk, pidFile, cmd, ...args], o);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export async function until(f, what, ms = 9000) { const end = Date.now() + ms; let last; while (Date.now() < end) { try { last = await f(); if (last) return last; } catch (e) { last = e.message; } await sleep(120); } throw new Error("timed out waiting for " + what + " (last: " + JSON.stringify(last) + ")"); }
 

@@ -22,6 +22,8 @@ pub struct SettingsData {
     pub theme: String, pub accent: String, pub density: String, pub tab_style: String, pub bookmark_bar: String, pub show_home: bool,
     /// The window frame picks up the colour of the site.
     pub site_tint: bool,
+    /// The size sites are shown at, and the ones that have their own.
+    pub page_zoom: f64, pub zoom: std::collections::BTreeMap<String, f64>,
     // new tab page
     pub background: String, pub background_dim: i32, pub show_clock: bool, pub show_recent: bool, pub show_bookmarks: bool, pub shortcuts: Vec<Shortcut>,
     // general
@@ -47,7 +49,7 @@ impl Default for SettingsData {
         let s = |x: &str| x.to_string();
         let site = |t: &str, u: &str| Shortcut { id: new_id(), title: s(t), url: s(u) };
         Self {
-            theme: s("system"), accent: s("capella"), density: s("comfortable"), tab_style: s("floating"), bookmark_bar: s("newtab"), show_home: true, site_tint: true,
+            theme: s("system"), accent: s("capella"), density: s("comfortable"), tab_style: s("floating"), bookmark_bar: s("newtab"), show_home: true, site_tint: true, page_zoom: 1.0, zoom: Default::default(),
             background: s("sky"), background_dim: 35, show_clock: true, show_recent: true, show_bookmarks: false,
             shortcuts: vec![site("YouTube", "https://www.youtube.com/"), site("Gmail", "https://mail.google.com/"), site("Maps", "https://www.google.com/maps"), site("Drive", "https://drive.google.com/"), site("Wikipedia", "https://www.wikipedia.org/")],
             startup: s("restore"), homepage: s(""), search_engine: s("google"), custom_search_url: s(""), suggestions: true,
@@ -86,7 +88,7 @@ pub fn touch(key: &str) { file().changed(); fire(Event::Setting(key.into())); }
 
 pub fn to_json() -> Value {
     let mut v = serde_json::to_value(&*cur()).unwrap_or_default();
-    if let Some(o) = v.as_object_mut() { o.remove("window"); }
+    if let Some(o) = v.as_object_mut() { o.remove("window"); o.remove("zoom"); }
     v
 }
 
@@ -95,13 +97,13 @@ pub fn set(key: &str, value: Value) -> Res<()> {
     let bad = || format!("Bad value for {key}");
     let mut all = serde_json::to_value(&*cur()).map_err(super::say)?;
     let o = all.as_object_mut().ok_or_else(bad)?;
-    if key == "window" || !o.contains_key(key) { return Err(format!("Unknown setting {key}")) }
+    if key == "window" || key == "zoom" || !o.contains_key(key) { return Err(format!("Unknown setting {key}")) }
     if value.is_null() { return Err(bad()) }
-    if let Some((_, allowed)) = CHOICES.iter().find(|c| c.0 == key) && !value.as_str().is_some_and(|v| allowed.contains(&v)) { return Err(bad()) }
+    if let Some((_, allowed)) = CHOICES.iter().find(|c| c.0 == key) && !value.as_str().is_some_and(|v| allowed.contains(&v) || key == "background" && crate::engine::pages::has_wall(v)) { return Err(bad()) }
     o.insert(key.into(), value);
     let mut s: SettingsData = serde_json::from_value(all).map_err(|_| bad())?;
     s.suspend_minutes = s.suspend_minutes.clamp(1, 240);
-    s.background_dim = s.background_dim.clamp(0, 80);
+    s.background_dim = s.background_dim.clamp(0, 80); s.page_zoom = s.page_zoom.clamp(0.25, 5.0);
     if key == "homepage" && !s.homepage.is_empty() { s.homepage = omnibox::resolve(&s.homepage, false).url }
     if key == "shortcuts" && s.shortcuts.iter().any(|x| !omnibox::is_web_url(&x.url)) { return Err("Shortcut needs a web address".into()) }
     *edit() = s; touch(key); Ok(())

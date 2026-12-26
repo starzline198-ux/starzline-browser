@@ -14,15 +14,19 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LRESULT};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Question = Rc<RefCell<Option<Give<Approval>>>>;
 enum Line { Hello, Mine(String), Said(String), Step(&'static str, String), Note(String, bool), Wait, File(Rc<Made>, Option<String>), Ask(String, bool, Question) }
 pub struct Orb { me: Weak<Orb>, win: Weak<Window>, surface: RefCell<Option<Rc<Surface>>>, edit: RefCell<Option<Rc<Edit>>>, agent: RefCell<Option<Rc<Agent>>>, log: RefCell<Vec<Line>>, scroll: Cell<f32>, stick: Cell<bool>, most: Cell<f32>, running: RefCell<Option<Stop>>, since: Cell<Instant>, turn: Cell<u32>, /// Which groups of steps are unfolded, by the place of their first step.
-    open: RefCell<HashSet<usize>> }
+    open: RefCell<HashSet<usize>>, texts: RefCell<Vec<Block>>, picked: Cell<Option<(Spot, Spot)>>, from: Cell<Option<(f32, f32)>>, area: Cell<Rect> }
+/// Text on the panel that can be selected: which line of the chat, where it is, and what it says.
+struct Block { line: usize, at: Rect, x: f32, y: f32, t: Text, s: Vec<u16> }
+/// A place in the chat: the line, then how far into it.
+type Spot = (usize, u32);
 
 const PAD: f32 = 18.0;
 fn greeting() -> &'static str { match unsafe { GetLocalTime() }.wHour { 5..=11 => "Good morning", 12..=17 => "Good afternoon", _ => "Good evening" } }
@@ -33,10 +37,10 @@ fn spoken(model: &str) -> String {
 }
 impl Orb {
     pub fn new(w: &Rc<Window>) -> Option<Rc<Self>> {
-        let o = Rc::new_cyclic(|me| Self { me: me.clone(), win: Rc::downgrade(w), surface: Default::default(), edit: Default::default(), agent: Default::default(), log: Default::default(), scroll: Cell::new(0.0), stick: Cell::new(true), most: Cell::new(0.0), running: Default::default(), since: Cell::new(Instant::now()), turn: Cell::new(0), open: Default::default() });
-        let me = o.me.clone(); let s = Surface::new(Some(w.hwnd()), "Orb", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, Default::default(), (0, 0, 10, 10), w.private, None, move |ui| if let Some(o) = me.upgrade() { o.draw(ui) })?;
-        let me = o.me.clone(); *s.wheel.borrow_mut() = Some(Rc::new(move |_, d| if let Some(o) = me.upgrade() { let y = (o.scroll.get() - d * 80.0).clamp(0.0, o.most.get()); o.scroll.set(y); o.stick.set(y >= o.most.get() - 2.0); o.redraw() })); let e = Edit::new(s.hwnd(), "Message Orb", 14.0, true)?; *e.hint.borrow_mut() = "Ask Orb anything".into();
-        let me = o.me.clone(); *e.on_change.borrow_mut() = Some(Rc::new(move || if let Some(o) = me.upgrade() { o.redraw() })); let me = o.me.clone(); *e.on_key.borrow_mut() = Some(Rc::new(move |k| { if k != VK_RETURN.0 || input::shift() || input::ctrl() || input::alt() { return false } if let Some(o) = me.upgrade() && o.running.borrow().is_none() { o.send_typed() } true })); let me = o.win.clone(); *e.on_focus.borrow_mut() = Some(Rc::new(move |on| if on && let Some(w) = me.upgrade() { w.web_focus.set(false) }));
+        let o = Rc::new_cyclic(|me| Self { me: me.clone(), win: Rc::downgrade(w), surface: Default::default(), edit: Default::default(), agent: Default::default(), log: Default::default(), scroll: Cell::new(0.0), stick: Cell::new(true), most: Cell::new(0.0), running: Default::default(), since: Cell::new(Instant::now()), turn: Cell::new(0), open: Default::default(), texts: Default::default(), picked: Default::default(), from: Default::default(), area: Default::default() });
+        let (me, keys) = (o.me.clone(), o.me.clone()); let s = Surface::new(Some(w.hwnd()), "Orb", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, Default::default(), (0, 0, 10, 10), w.private, Some(Box::new(move |_, m, k, _| { if m != WM_KEYDOWN || !input::ctrl() || input::alt() { return None } let o = keys.upgrade()?; match k.0 as u8 { b'C' => o.copy_picked().then_some(LRESULT(0)), b'A' => { o.pick_all(); Some(LRESULT(0)) } _ => None } })), move |ui| if let Some(o) = me.upgrade() { o.draw(ui) })?;
+        let me = o.me.clone(); *s.wheel.borrow_mut() = Some(Rc::new(move |_, d| if let Some(o) = me.upgrade() { let y = (o.scroll.get() - d * 80.0).clamp(0.0, o.most.get()); o.scroll.set(y); o.stick.set(y >= o.most.get() - 2.0); o.redraw() })); let me = o.me.clone(); s.finger.set(true); *s.grab.borrow_mut() = Some(Rc::new(move |x, y, twice| if let Some(o) = me.upgrade() { o.grab(x, y, twice) })); let me = o.me.clone(); *s.drag.borrow_mut() = Some(Rc::new(move |x, y, done| if let Some(o) = me.upgrade() { o.drag(x, y, done) })); let e = Edit::new(s.hwnd(), "Message Orb", 14.0, true)?; *e.hint.borrow_mut() = "Ask Orb anything".into();
+        let me = o.me.clone(); *e.on_change.borrow_mut() = Some(Rc::new(move || if let Some(o) = me.upgrade() { o.redraw() })); let me = o.me.clone(); *e.on_key.borrow_mut() = Some(Rc::new(move |k| { if k == b'C' as u16 && input::ctrl() && let Some(o) = me.upgrade() && o.edit.borrow().as_ref().is_some_and(|e| { let (a, b) = e.selection(); a == b }) { return o.copy_picked() } if k != VK_RETURN.0 || input::shift() || input::ctrl() || input::alt() { return false } if let Some(o) = me.upgrade() && o.running.borrow().is_none() { o.send_typed() } true })); let me = o.win.clone(); *e.on_focus.borrow_mut() = Some(Rc::new(move |on| if on && let Some(w) = me.upgrade() { w.web_focus.set(false) }));
         *o.surface.borrow_mut() = Some(s); *o.edit.borrow_mut() = Some(e); o.reset(); Some(o)
     }
     pub fn surface(&self) -> Rc<Surface> { self.surface.borrow().clone().expect("the panel has been made") }
@@ -47,12 +51,12 @@ impl Orb {
     pub fn shut(&self) { self.stop(); self.agent.take(); self.edit.take(); let s = self.surface.borrow_mut().take(); if let Some(s) = s { s.close() } client::release_local_model() }
     /// Stops what's running and withdraws any open question.
     fn stop(&self) { if let Some(s) = &*self.running.borrow() { s.stop() } self.log.borrow_mut().retain(|l| !matches!(l, Line::Ask(..))) }
-    fn reset(self: &Rc<Self>) { self.stop(); self.running.take(); self.turn.set(self.turn.get() + 1); if let Some(w) = self.win.upgrade() { *self.agent.borrow_mut() = Some(Agent::new(&w, Rc::new(Voice { orb: self.me.clone(), turn: self.turn.get() }))) } *self.log.borrow_mut() = vec![Line::Hello]; self.open.borrow_mut().clear(); self.scroll.set(0.0); self.stick.set(false); self.redraw() }
+    fn reset(self: &Rc<Self>) { self.stop(); self.running.take(); self.turn.set(self.turn.get() + 1); if let Some(w) = self.win.upgrade() { *self.agent.borrow_mut() = Some(Agent::new(&w, Rc::new(Voice { orb: self.me.clone(), turn: self.turn.get() }))) } *self.log.borrow_mut() = vec![Line::Hello]; self.open.borrow_mut().clear(); self.picked.set(None); self.scroll.set(0.0); self.stick.set(false); self.redraw() }
 
     fn send_typed(self: &Rc<Self>) { let t = self.edit.borrow().as_ref().map(|e| e.text()).unwrap_or_default(); self.send(t) }
     pub fn send(self: &Rc<Self>, text: String) {
         let text = text.trim().to_string(); if text.is_empty() || self.running.borrow().is_some() || !client::ready() { return } if let Some(e) = &*self.edit.borrow() { e.set("") } let Some(agent) = self.agent.borrow().clone() else { return };
-        { let mut l = self.log.borrow_mut(); if matches!(l.first(), Some(Line::Hello)) { l.clear() } l.push(Line::Mine(text.clone())); l.push(Line::Wait) } let stop = Stop::default(); *self.running.borrow_mut() = Some(stop.clone()); self.since.set(Instant::now()); self.stick.set(true); self.redraw(); let (me, turn) = (self.clone(), self.turn.get());
+        { let mut l = self.log.borrow_mut(); if matches!(l.first(), Some(Line::Hello)) { l.clear() } l.push(Line::Mine(text.clone())); l.push(Line::Wait) } let stop = Stop::default(); *self.running.borrow_mut() = Some(stop.clone()); self.since.set(Instant::now()); self.stick.set(true); self.picked.set(None); self.redraw(); let (me, turn) = (self.clone(), self.turn.get());
         exec::spawn(async move {
             let r = agent.run(&text, stop).await; if me.turn.get() != turn { return } { let mut l = me.log.borrow_mut(); let waiting = l.iter().any(|x| matches!(x, Line::Wait)); l.retain(|x| !matches!(x, Line::Wait | Line::Ask(..)));
                 match r { Ok(()) => if waiting { l.push(Line::Said("Done.".into())) }, Err(e) if e == STOPPED => l.push(Line::Note("Stopped.".into(), false)), Err(e) => l.push(Line::Note(e, true)) } } me.running.take(); me.redraw()
@@ -75,10 +79,10 @@ impl Orb {
             if room > 24.0 { ui.pen.icon(if web { "globe" } else { "app-window" }, Rect { x: row.x + 6.0, w: 14.0, ..row }, 14.0, p.text2); let c = Rect { x: row.x + 26.0, w: room, ..row }; ui.line(&short, c, small, p.text2); ui.add(El { rect: Rect { w: room + 26.0, ..row }, role: Role::Text, name: long.clone(), tip: long, ..Default::default() }) }
             ui.line_mid("Orb can make mistakes. Check anything important.", Rect::new(12.0, ui.h - 27.0, wide - 24.0, 20.0), font(11.0), p.text2);
         } else { e.show(false) }
-        top += 2.0; let area = Rect::new(1.0, top, wide - 1.0, (foot - top).max(1.0)); if self.stick.get() { self.scroll.set(self.most.get()) } ui.clip(area); let y0 = top - self.scroll.get(); let end = if ready { self.draw_log(ui, y0, area.h, face) } else { self.draw_setup(ui, y0) }; ui.unclip(); let most = (end - y0 - area.h + 12.0).max(0.0); if (most - self.most.replace(most)).abs() > 0.5 { let me = self.me.clone(); exec::post(move || if let Some(o) = me.upgrade() { o.redraw() }) } if self.scroll.get() > most { self.scroll.set(most) }
+        top += 2.0; let area = Rect::new(1.0, top, wide - 1.0, (foot - top).max(1.0)); if self.stick.get() { self.scroll.set(self.most.get()) } ui.clip(area); self.area.set(area); self.texts.borrow_mut().clear(); let y0 = top - self.scroll.get(); let end = if ready { self.draw_log(ui, y0, area.h, face) } else { self.draw_setup(ui, y0) }; ui.unclip(); let most = (end - y0 - area.h + 12.0).max(0.0); if (most - self.most.replace(most)).abs() > 0.5 { let me = self.me.clone(); exec::post(move || if let Some(o) = me.upgrade() { o.redraw() }) } if self.scroll.get() > most { self.scroll.set(most) }
         if most > 0.0 { let h = (area.h * area.h / (area.h + most)).max(28.0); ui.pen.fill(Rect::new(wide - 7.0, top + (area.h - h) * self.scroll.get() / most, 4.0, h), 2.0, p.text2.fade(0.35)) }
-        let fresh = matches!(self.log.borrow().first(), Some(Line::Hello)) && ready; if !fresh { ui.pen.orb(Rect::new(PAD - 2.0, 11.0, 24.0, 24.0), &p, face) } ui.line("Orb", Rect::new(if fresh { PAD } else { 49.0 }, 0.0, 100.0, 46.0), font(14.0).bold(), p.text); let mut x = wide - 38.0; let mut b = |ui: &mut Ui, icon, name: &'static str, f: Rc<dyn Fn()>| { ui.icon_button(Rect::new(x, 9.0, 30.0, 28.0), icon, 15.0, p.text, El { tip: name.into(), ..act(name, name, move || f()) }); x -= 31.0 };
-        let (w1, w2, me) = (w.clone(), w.clone(), self.clone()); b(ui, "x", "Close Orb", Rc::new(move || w1.run("assistant"))); b(ui, "settings", "Assistant settings", Rc::new(move || w2.open_settings("assistant"))); b(ui, "pencil", "New chat", Rc::new(move || { me.reset(); me.focus() }));
+        let fresh = matches!(self.log.borrow().first(), Some(Line::Hello)) && ready; if !fresh { ui.pen.orb(Rect::new(PAD - 2.0, 11.0, 24.0, 24.0), &p, face) } ui.line("Orb", Rect::new(if fresh { PAD } else { 49.0 }, 0.0, 100.0, 46.0), font(14.0).bold(), p.text); let mut x = wide - 38.0; let mut b = |ui: &mut Ui, icon, name: &'static str, f: Rc<dyn Fn()>| { ui.icon_button(Rect::new(x, 9.0, 30.0, 28.0), icon, if icon == "plus" { 17.0 } else { 15.0 }, if icon == "plus" && fresh { p.text2.fade(0.6) } else { p.text }, El { tip: name.into(), ..act(name, name, move || f()) }); x -= 31.0 };
+        let (w1, w2, me) = (w.clone(), w.clone(), self.clone()); b(ui, "x", "Close Orb", Rc::new(move || w1.run("assistant"))); b(ui, "settings", "Assistant settings", Rc::new(move || w2.open_settings("assistant"))); b(ui, "plus", "New chat", Rc::new(move || { me.reset(); me.focus() }));
     }
     fn draw_setup(self: &Rc<Self>, ui: &mut Ui, y0: f32) -> f32 {
         let p = ui.p; let w = ui.w - 2.0 * PAD - 2.0; let mut y = y0 + 20.0; ui.pen.orb(Rect::new(PAD, y, 76.0, 76.0), &p, None); y += 98.0; y += ui.para("Ask about a page, or have things done for you", PAD, y, w, font(17.0).bold(), p.text) + 8.0; y += ui.para("Orb can summarise what you're reading, click and type for you, and turn what's on a page into a file. It checks with you before it changes anything.", PAD, y, w, font(13.0).line(20.0), p.text2) + 16.0;
@@ -94,7 +98,7 @@ impl Orb {
                 let hi = greeting(); let t = layout(hi, font(25.0), w, true, Align::Center); t.serif(hi.len() as u32); let h = layout(hi, font(25.0), w, true, Align::Center).size().1; ui.draw_text(PAD, y, &t, p.text); ui.note(hi, Rect::new(PAD, y, w, h)); y += h + 6.0; ui.line_mid("What can I help you with?", Rect::new(PAD, y, w, 22.0), font(14.0), p.text2); y += 46.0;
                 for (icon, s) in [("file-text", "Summarise this page"), ("table", "Put the items on this page in a spreadsheet"), ("gauge", "Free up memory")] { let me = self.clone(); let r = Rect::new(PAD, y, w, 40.0); ui.pen.outline(r, 12.0, 1.0, p.line); ui.row(r, false, El { focusable: true, ..act(s, s, move || me.send(s.into())) }); ui.pen.icon(icon, Rect::new(r.x + 13.0, r.y, 16.0, r.h), 16.0, p.text2); ui.line(s, Rect::new(r.x + 40.0, r.y, r.w - 50.0, r.h), font(13.0), p.text); y += 47.0 }
             }
-            Line::Mine(s) => { let t = layout(s, body, w * 0.86 - 28.0, true, Align::Left); let (tw, th) = t.size(); y += if n == 0 { 10.0 } else { 24.0 }; let r = Rect::new(PAD + w - tw - 28.0, y, tw + 28.0, th + 18.0); ui.pen.fill(r, 16.0, p.field); ui.draw_text(r.x + 14.0, y + 9.0, &t, p.text); ui.note(s, r); y += r.h + 6.0 }
+            Line::Mine(s) => { let t = layout(s, body, w * 0.86 - 28.0, true, Align::Left); let (tw, th) = t.size(); y += if n == 0 { 10.0 } else { 24.0 }; let r = Rect::new(PAD + w - tw - 28.0, y, tw + 28.0, th + 18.0); ui.pen.fill(r, 16.0, p.field); self.block(ui, n, r, r.x + 14.0, y + 9.0, &t, s); ui.draw_text(r.x + 14.0, y + 9.0, &t, p.text); self.text_el(ui, format!("mine{n}"), s, r); y += r.h + 6.0 }
             Line::Said(s) => { y += 12.0; y += self.draw_words(ui, n, s, PAD, y, w, body); if matches!(log.get(n + 1), None | Some(Line::Mine(_))) && !(busy && n + 1 == log.len()) { y += 6.0; self.draw_after(ui, n, y, Some(format(s).text), asked.filter(|a| *a < n).and_then(|a| if let Line::Mine(q) = &log[a] { Some(q.clone()) } else { None })); y += 28.0 } }
             Line::Step(..) => {
                 // a run of steps folds into one line that can be opened
@@ -104,7 +108,7 @@ impl Orb {
                 ui.pen.icon(if live || !many { icon } else { "list" }, Rect::new(PAD, y, 15.0, 30.0), 15.0, p.text2); let tw = ui.line(&head, Rect::new(PAD + 24.0, y, w - 46.0, 30.0), small, c); if many { ui.pen.icon(if open { "chevron-down" } else { "chevron-right" }, Rect::new(PAD + 29.0 + tw, y, 13.0, 30.0), 13.0, p.text2) } y += 32.0;
                 if many && open { let top = y; for (icon, s) in &run { ui.pen.icon(icon, Rect::new(PAD + 24.0, y + 3.0, 14.0, 19.0), 14.0, p.text2); y += ui.para(s, PAD + 46.0, y + 3.0, w - 46.0, font(12.5).line(19.0), p.text2) + 8.0 } ui.pen.fill(Rect::new(PAD + 7.0, top, 1.0, y - top - 4.0), 0.0, p.line) }
             }
-            Line::Note(s, bad) => { y += 12.0; y += ui.para(s, PAD, y, w, body, if *bad { p.danger } else { p.text2 }); if !busy && n + 1 == log.len() { y += 6.0; self.draw_after(ui, n, y, None, asked.and_then(|a| if let Line::Mine(q) = &log[a] { Some(q.clone()) } else { None })); y += 28.0 } }
+            Line::Note(s, bad) => { y += 12.0; let t = layout(s, body, w, true, Align::Left); let r = Rect::new(PAD, y, w, t.size().1); self.block(ui, n, r, PAD, y, &t, s); ui.draw_text(PAD, y, &t, if *bad { p.danger } else { p.text2 }); self.text_el(ui, format!("note{n}"), s, r); y += r.h; if !busy && n + 1 == log.len() { y += 6.0; self.draw_after(ui, n, y, None, asked.and_then(|a| if let Line::Mine(q) = &log[a] { Some(q.clone()) } else { None })); y += 28.0 } }
             Line::Wait => { y += 12.0; ui.pen.orb(Rect::new(PAD, y, 20.0, 20.0), &p, face); let c = if let (true, Some(t)) = (ui.can_move(), face) { p.text.fade(0.82 + 0.18 * (t * 3.2).cos()) } else { p.text2 }; ui.para("Thinking…", PAD + 29.0, y, w - 29.0, font(14.0), c); y += 24.0 }
             Line::File(f, saved) => {
                 y += 10.0; let r = Rect::new(PAD, y, w, 56.0); ui.pen.fill(r, 12.0, p.field); let label = if saved.is_some() { "Show in folder" } else { "Download" }; let bw = button_width(label, true); let me = self.clone(); let name = if saved.is_some() { label.into() } else { format!("Download {}", f.name) }; let br = Rect::new(r.right() - bw - 10.0, r.y + 13.0, bw, 30.0);
@@ -121,14 +125,40 @@ impl Orb {
         let p = ui.p; let mut x = PAD - 6.0; if let Some(s) = copy { let win = self.win.clone(); ui.icon_button(Rect::new(x, y, 28.0, 26.0), "copy", 14.0, p.text2, El { tip: "Copy".into(), ..act(format!("copy{n}"), "Copy reply", move || { input::copy(&s); if let Some(w) = win.upgrade() { w.toast("Copied.") } }) }); x += 30.0 }
         if let Some(q) = again && self.running.borrow().is_none() && self.log.borrow().len() == n + 1 { let me = self.clone(); ui.icon_button(Rect::new(x, y, 28.0, 26.0), "rotate-cw", 14.0, p.text2, El { tip: "Ask again".into(), ..act(format!("again{n}"), "Ask again", move || me.send(q.clone())) }) }
     }
+    // ---------- selecting text ----------
+
+    /// Remembers a piece of text so it can be selected, and draws the selected part's background.
+    fn block(&self, ui: &mut Ui, line: usize, at: Rect, x: f32, y: f32, t: &Text, s: &str) {
+        let s: Vec<u16> = s.encode_utf16().collect(); if let Some((a, b)) = self.picked_in(line, s.len() as u32) { for r in t.boxes(a, b - a) { ui.pen.fill(Rect::new(x + r.x, y + r.y, r.w.max(3.0), r.h), 2.0, ui.p.accent.fade(0.34)) } } self.texts.borrow_mut().push(Block { line, at, x, y, t: t.again(), s });
+    }
+    fn text_el(&self, ui: &mut Ui, id: String, s: &str, r: Rect) {
+        let (win, me, plain) = (self.win.clone(), self.me.clone(), s.to_string()); ui.add(El { id, rect: r, role: Role::Text, name: s.into(), text_cursor: true, right: Some(Rc::new(move || if let Some(w) = win.upgrade() { let (me, s) = (me.clone(), plain.clone()); menus::at_mouse(w.hwnd(), w.private, vec![menus::item("copy", "Copy", "Ctrl+C", move || if !me.upgrade().is_some_and(|o| o.copy_picked()) { input::copy(&s) })]); })), ..Default::default() })
+    }
+    /// The selection, start first.
+    fn range(&self) -> Option<(Spot, Spot)> { self.picked.get().filter(|(a, b)| a != b).map(|(a, b)| if a <= b { (a, b) } else { (b, a) }) }
+    fn picked_in(&self, line: usize, len: u32) -> Option<(u32, u32)> { let (a, b) = self.range()?; if line < a.0 || line > b.0 { return None } let from = if line == a.0 { a.1.min(len) } else { 0 }; let to = if line == b.0 { b.1.min(len) } else { len }; (to > from).then_some((from, to)) }
+    fn picked_text(&self) -> String { self.texts.borrow().iter().filter_map(|b| self.picked_in(b.line, b.s.len() as u32).map(|(x, y)| String::from_utf16_lossy(&b.s[x as usize..y as usize]))).collect::<Vec<_>>().join("\n\n") }
+    fn copy_picked(&self) -> bool { let s = self.picked_text(); if s.is_empty() { return false } input::copy(&s); true }
+    fn pick_all(&self) { let l = self.texts.borrow(); if let (Some(a), Some(b)) = (l.first(), l.last()) { self.picked.set(Some(((a.line, 0), (b.line, b.s.len() as u32)))) } drop(l); self.redraw() }
+    /// The place nearest a point, even outside the text.
+    fn spot(&self, x: f32, y: f32) -> Option<Spot> { let l = self.texts.borrow(); let b = l.iter().find(|b| y < b.at.bottom()).or(l.last())?; Some((b.line, if y < b.at.y { 0 } else if y >= b.at.bottom() { b.s.len() as u32 } else { b.t.place(x - b.x, y - b.y).min(b.s.len() as u32) })) }
+    fn grab(&self, x: f32, y: f32, twice: bool) {
+        self.from.set(None); let s = self.surface(); if !self.area.get().has(x, y) || s.hit(x, y).is_some_and(|e| e.click.is_some()) { return } self.picked.set(None); let on = self.texts.borrow().iter().any(|b| b.at.has(x, y)); if let (true, Some(at)) = (on, self.spot(x, y)) {
+            self.from.set(Some((x, y))); self.picked.set(Some((at, at))); let _ = unsafe { SetFocus(Some(s.hwnd())) };
+            if twice && let Some(b) = self.texts.borrow().iter().find(|b| b.line == at.0) { let word = |i: usize| char::from_u32(b.s[i] as u32).is_none_or(|c| c.is_alphanumeric() || c == '_'); let (mut i, mut j) = (at.1 as usize, at.1 as usize); while i > 0 && word(i - 1) { i -= 1 } while j < b.s.len() && word(j) { j += 1 } self.picked.set(Some(((at.0, i as u32), (at.0, j as u32)))) }
+        } self.redraw()
+    }
+    fn drag(&self, x: f32, y: f32, done: bool) {
+        let Some((a, b)) = self.from.get() else { return }; if !done && (x - a).abs() + (y - b).abs() > 3.0 { let r = self.area.get(); let push = if y < r.y { y - r.y } else if y > r.bottom() { y - r.bottom() } else { 0.0 }; if push != 0.0 { self.stick.set(false); self.scroll.set((self.scroll.get() + push.clamp(-24.0, 24.0)).clamp(0.0, self.most.get())) } if let (Some(at), Some((start, _))) = (self.spot(x, y), self.picked.get()) { self.picked.set(Some((start, at))); self.redraw() } }
+        if done { self.from.set(None) }
+    }
     fn save(&self, n: usize) {
         let (f, saved) = match self.log.borrow().get(n) { Some(Line::File(f, s)) => (f.clone(), s.clone()), _ => return }; if let Some(p) = saved { return shell::show_in_folder(&p) }
         match downloads::save_made(&f.name, &f.bytes) { Ok(p) => { if let Some(Line::File(_, s)) = self.log.borrow_mut().get_mut(n) { *s = Some(p) } } Err(e) => { log(format!("Saving file: {e}")); if let Some(w) = self.win.upgrade() { w.toast(&format!("Couldn't save the file: {e}")) } } } self.redraw()
     }
     /// Words from Orb, with just enough formatting for chat: bold, code, links, headings and lists.
     fn draw_words(self: &Rc<Self>, ui: &mut Ui, n: usize, md: &str, x: f32, y: f32, w: f32, f: Font) -> f32 {
-        let r = format(md); let t: Text = layout(&r.text, f, w, true, Align::Left); for (a, l) in &r.bold { t.embolden(*a, *l) } for (a, l) in &r.code { t.mono(*a, *l) } let p = ui.p; let links: Vec<(u32, u32, Color)> = r.links.iter().map(|l| (l.0, l.1, p.accent_text)).collect(); ui.pen.rich(x, y, &t, p.text, &links); let h = t.size().1; let (win, plain) = (self.win.clone(), r.text.clone());
-        ui.add(El { id: format!("said{n}"), rect: Rect::new(x, y, w, h), role: Role::Text, name: r.text.clone(), right: Some(Rc::new(move || if let Some(w) = win.upgrade() { let s = plain.clone(); menus::at_mouse(w.hwnd(), w.private, vec![menus::item("copy", "Copy", "", move || input::copy(&s))]); })), ..Default::default() });
+        let r = format(md); let t: Text = layout(&r.text, f, w, true, Align::Left); for (a, l) in &r.bold { t.embolden(*a, *l) } for (a, l) in &r.code { t.mono(*a, *l) } let p = ui.p; let links: Vec<(u32, u32, Color)> = r.links.iter().map(|l| (l.0, l.1, p.accent_text)).collect(); let h = t.size().1; self.block(ui, n, Rect::new(x, y, w, h), x, y, &t, &r.text); ui.pen.rich(x, y, &t, p.text, &links); self.text_el(ui, format!("said{n}"), &r.text, Rect::new(x, y, w, h));
         for (i, (a, l, url)) in r.links.iter().enumerate() { for (j, b) in t.boxes(*a, *l).into_iter().enumerate() { let (win, u) = (self.win.clone(), url.clone()); let words: String = String::from_utf16_lossy(&r.text.encode_utf16().skip(*a as usize).take(*l as usize).collect::<Vec<_>>()); ui.add(El { rect: Rect::new(x + b.x, y + b.y, b.w, b.h), hand: true, tip: url.clone(), ..act(format!("link{n}.{i}.{j}"), words, move || if let Some(w) = win.upgrade() { w.open_tab(Some(&u), true, None); }) }) } } h
     }
 }

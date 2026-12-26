@@ -35,7 +35,8 @@ pub struct El {
     pub press: Option<Rc<dyn Fn(f32)>>,
     pub edit: Option<Rc<input::Edit>>, pub value: String,
     /// Shown after resting on it. The first of several lines is the heading.
-    pub tip: String, pub text_cursor: bool, pub hand: bool,
+    pub tip: String, pub text_cursor: bool, pub hand: bool, /// Keeps the arrow where buttons get a finger, for things that can be dragged.
+    pub arrow: bool,
 }
 impl El { fn live(&self) -> bool { self.click.is_some() || self.press.is_some() || self.middle.is_some() || self.right.is_some() || !self.tip.is_empty() || self.text_cursor } }
 
@@ -56,7 +57,9 @@ type Hook = Box<dyn Fn(HWND, u32, WPARAM, LPARAM) -> Option<LRESULT>>;
 pub struct Surface {
     pub me: Weak<Surface>, hwnd: Cell<HWND>, pub private: bool, draw: Draw, hook: RefCell<Option<Hook>>, st: RefCell<State>, canvas: RefCell<Canvas>,
     /// How far down the drawing goes, in units. The rest of the window belongs to the page. None is all of it.
-    pub extent: Cell<Option<f32>>, pub raised: Cell<bool>, pub changed: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub wheel: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub drag: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>,
+    pub extent: Cell<Option<f32>>, /// Buttons here show a finger, as on a website. The toolbar and menus keep the arrow, as in Chrome.
+    pub finger: Cell<bool>, pub raised: Cell<bool>, pub changed: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub wheel: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub drag: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, /// Told where the button went down, and whether it was a double click.
+    pub grab: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>,
 }
 
 const CLASS: PCWSTR = w!("Starzline");
@@ -68,7 +71,7 @@ fn register() {
 impl Surface {
     pub fn new(parent: Option<HWND>, title: &str, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, at: (i32, i32, i32, i32), private: bool, hook: Option<Hook>, draw: impl Fn(&mut Ui) + 'static) -> Option<Rc<Self>> {
         register();
-        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), frames: Cell::new(false) });
+        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), grab: Default::default(), finger: Default::default(), frames: Cell::new(false) });
         let h = unsafe { CreateWindowExW(ex, CLASS, &HSTRING::from(title), style, at.0, at.1, at.2, at.3, parent, None, None, Some(Rc::into_raw(s.clone()).cast())) }; // the window owns this reference until it's destroyed
         h.is_ok().then_some(s)
     }
@@ -128,16 +131,18 @@ impl Surface {
                 if w.0 & 1 != 0 && let Some(f) = self.drag.borrow().clone() { f(x, y, false) }
                 self.set_hot(self.hit(x, y).filter(|e| !e.off || !e.tip.is_empty()).map(|e| e.id));
             }
+            // tests run on a screen the real pointer is never on, so Windows says it left straight away
+            WM_MOUSELEAVE if cfg!(debug_assertions) && std::env::var_os("STARZLINE_TEST_HOVER").is_some() => {}
             WM_MOUSELEAVE => { self.st.borrow_mut().tracking = false; self.set_hot(None) }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                popup::hide_tip(); popup::pressed_in(h); let e = self.hit(x, y); { let mut s = self.st.borrow_mut(); if let Some(t) = s.tip.take() { t.cancel() } s.ring = false; s.down = e.as_ref().filter(|e| !e.off).map(|e| e.id.clone()) } self.redraw();
-                if let Some(e) = e.filter(|e| !e.off) { unsafe { SetCapture(h); } if m == WM_LBUTTONDBLCLK && let Some(f) = &e.double { f(); return Some(LRESULT(0)) } if let Some(f) = &e.press { f(x - e.rect.x) } }
+                popup::hide_tip(); popup::pressed_in(h); let e = self.hit(x, y); { let mut s = self.st.borrow_mut(); if let Some(t) = s.tip.take() { t.cancel() } s.ring = false; s.down = e.as_ref().filter(|e| !e.off).map(|e| e.id.clone()) } self.redraw(); let g = self.grab.borrow().clone(); if g.is_some() || e.as_ref().is_some_and(|e| !e.off) { unsafe { SetCapture(h); } } if let Some(f) = g { f(x, y, m == WM_LBUTTONDBLCLK) }
+                if let Some(e) = e.filter(|e| !e.off) { if m == WM_LBUTTONDBLCLK && let Some(f) = &e.double { f(); return Some(LRESULT(0)) } if let Some(f) = &e.press { f(x - e.rect.x) } }
             }
             WM_LBUTTONUP => {
                 let down = self.st.borrow_mut().down.take(); let _ = unsafe { ReleaseCapture() }; self.redraw(); let dragged = self.drag.borrow().clone(); if let Some(f) = dragged { f(x, y, true) }
                 if let Some(e) = self.hit(x, y) && !e.off && down.as_deref() == Some(&e.id) && !popup::was_just_closed_by(h, &e.id) && let Some(f) = &e.click { f() }
             }
-            WM_CAPTURECHANGED => { if self.st.borrow_mut().down.take().is_some() { self.redraw(); let d = self.drag.borrow().clone(); if let Some(f) = d { f(x, y, true) } } }
+            WM_CAPTURECHANGED if l.0 != h.0 as isize => { if self.st.borrow_mut().down.take().is_some() { self.redraw(); let d = self.drag.borrow().clone(); if let Some(f) = d { f(x, y, true) } } }
             WM_MBUTTONDOWN => { popup::pressed_in(h); if let Some(f) = self.hit(x, y).and_then(|e| e.middle) { f() } }
             WM_RBUTTONDOWN => popup::pressed_in(h),
             WM_RBUTTONUP => if let Some(f) = self.hit(x, y).and_then(|e| e.right) { f() },
@@ -178,7 +183,7 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
         WM_SIZE => { s.redraw(); LRESULT(0) }
         WM_TIMER if w.0 == 1 => { let _ = KillTimer(Some(h), 1); s.frames.set(false); s.redraw(); LRESULT(0) }
         WM_MOUSEWHEEL => { let f = s.wheel.borrow().clone(); if let Some(f) = f { let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 }; let _ = ScreenToClient(h, &mut p); f(p.y as f32 / s.scale(), (w.0 >> 16) as u16 as i16 as f32 / 120.0); return LRESULT(0) } DefWindowProcW(h, m, w, l) }
-        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let e = s.hot().and_then(|i| s.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if e.hand => IDC_HAND, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } LRESULT(1) }
+        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let e = s.hot().and_then(|i| s.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if !e.arrow && !e.off && (e.hand || s.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } LRESULT(1) }
         WM_COMMAND if l.0 != 0 => { input::notify(HWND(l.0 as *mut _), (w.0 >> 16) as u32); LRESULT(0) }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => input::paint_colours(HWND(l.0 as *mut _), HDC(w.0 as *mut _)).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
         WM_GETOBJECT => uia::answer(&s, w, l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
@@ -190,6 +195,9 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
 pub struct Ui<'a> { pub pen: &'a Pen, pub p: Palette, pub w: f32, pub h: f32, pub scale: f32, els: Vec<El>, anims: HashMap<String, Anim>, hot: Option<String>, down: Option<String>, focus: Option<String>, motion: bool, moving: bool, want: Option<(f32, f32)>, clip: Option<Rect> }
 impl Ui<'_> {
     pub fn is_hot(&self, id: &str) -> bool { self.hot.as_deref() == Some(id) }
+    /// The control under the pointer, if any.
+    pub fn hot(&self) -> &str { self.hot.as_deref().unwrap_or("") }
+    pub fn focus(&self) -> &str { self.focus.as_deref().unwrap_or("") }
     pub fn is_down(&self, id: &str) -> bool { self.is_hot(id) && self.down.as_deref() == Some(id) }
     /// The size this content would like its window to be.
     pub fn want(&mut self, w: f32, h: f32) { self.want = Some((w, h)) }

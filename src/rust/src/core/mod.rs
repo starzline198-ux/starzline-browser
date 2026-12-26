@@ -4,6 +4,7 @@ pub mod bookmarks;
 pub mod commands;
 pub mod downloads;
 pub mod favicons;
+pub mod fileicon;
 pub mod history;
 pub mod jsonfile;
 pub mod omnibox;
@@ -13,6 +14,7 @@ pub mod settings;
 pub mod shell;
 pub mod sqlite;
 pub mod suggest;
+pub mod zoom;
 
 /// What went wrong, in words a person can read.
 pub type Res<T> = Result<T, String>;

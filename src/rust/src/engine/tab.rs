@@ -1,7 +1,7 @@
 //! One tab: its page, its place in history, and putting it to sleep without losing anything.
 use super::com::{get, h, text, yes};
 use super::{bridge, env, measure, menu, pages};
-use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::log, session::{self, NavEntry, SavedTab}, settings};
+use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::log, session::{self, NavEntry, SavedTab}, settings, zoom};
 use crate::exec::{self, later, post, spawn, within};
 use crate::ui::{dialogs, theme, window::Window};
 use serde_json::{Value, json};
@@ -43,7 +43,7 @@ pub struct Tab {
     pub url: RefCell<String>,
     pub title: RefCell<String>,
     pub icon: RefCell<Option<Rc<Picture>>>, icon_from: RefCell<String>,
-    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, pub opened_by_page: Cell<bool>,
+    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, zoomed: Cell<f64>, pub opened_by_page: Cell<bool>,
     pub state: Cell<State>,
     pub last_active: Cell<Instant>,
     /// Private working set of this tab's own processes, measured right before it was suspended. 0 if not measured.
@@ -79,7 +79,7 @@ impl Tab {
         thread_local! { static NEXT: Cell<u32> = const { Cell::new(1) }; }
         let id = NEXT.get(); NEXT.set(id + 1);
         Rc::new_cyclic(|me| Self {
-            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), opened_by_page: Cell::new(false),
+            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false),
             state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), bad_certificate: Default::default(), prompts: Default::default(), controller: Default::default(), core: Default::default(),
             creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false),
             guessed: Default::default(), internal_ok: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
@@ -162,6 +162,8 @@ impl Tab {
         on!(v, add_ProcessFailed, ProcessFailedEventHandler, |t, a| if let Some(a) = a { t.on_failed(&a) });
         on!(v11, add_ContextMenuRequested, ContextMenuRequestedEventHandler, |t, a| if let Some(a) = a && let Err(e) = menu::customise(&t, &a) { log(format!("Page menu: {e}")) });
         on!(v4, add_FrameCreated, FrameCreatedEventHandler, |t, a| if let Some(f) = a.and_then(|a| a.Frame().ok()) { t.keep_frame(f) });
+        self.zoomed.set(1.0); // what a new view starts with
+        on!(c, add_ZoomFactorChanged, ZoomFactorChangedEventHandler, |t, _a| t.soon(|t| { let Some(c) = t.controller() else { return }; let now = get(|p| c.ZoomFactor(p)); if (now - t.zoomed.get()).abs() > 0.001 { zoom::save(&t.source(), t.private, now) } })); // Ctrl and the mouse wheel
         on!(c, add_AcceleratorKeyPressed, AcceleratorKeyPressedEventHandler, |t, a| if let Some(a) = a {
             let k = get(|p| a.KeyEventKind(p));
             if (k == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || k == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && let Some(cmd) = commands::matching(get(|p| a.VirtualKey(p)) as u16) && !(cmd == "stop" && !t.loading.get()) {
@@ -218,7 +220,12 @@ impl Tab {
         let go: Vec<_> = self.prompts.borrow().iter().filter(|p| !p.stays).cloned().collect(); for p in go { self.dismiss(&p) }
         self.loading.set(true); self.notify();
     }
+    /// Shows the page at the size kept for its site.
+    pub fn fit_zoom(&self) { let Some(c) = self.controller() else { return }; let z = zoom::of(&self.source(), self.private); if (z - self.zoomed.replace(z)).abs() > 0.001 || (get(|p| unsafe { c.ZoomFactor(p) }) - z).abs() > 0.001 { let _ = unsafe { c.SetZoomFactor(z) }; } }
+    /// Up, down, or back to the usual size.
+    pub fn zoom(&self, up: Option<bool>) { let u = self.address(); zoom::save(&u, self.private, up.map_or_else(zoom::usual, |up| zoom::next(zoom::of(&u, self.private), up))) }
     fn on_content(&self, error: bool) {
+        self.fit_zoom();
         // pages that set no background expect white
         let bg = if self.is_internal() { theme::page_background(self.private) } else { (255, 255, 255) };
         if let Some(c) = self.controller().and_then(|c| c.cast::<ICoreWebView2Controller2>().ok()) { let _ = unsafe { c.SetDefaultBackgroundColor(env::colour(bg)) }; }

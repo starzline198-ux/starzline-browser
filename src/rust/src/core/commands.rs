@@ -12,11 +12,13 @@ pub const ALL: &[(&str, &str, &str)] = &[
     ("history", "History", "Ctrl+H"), ("downloads", "Downloads", "Ctrl+J"), ("memory", "Memory manager", "Shift+Escape"),
     ("suspendOthers", "Suspend all background tabs", "Ctrl+Shift+S"), ("assistant", "Open Orb, the assistant", "Ctrl+Shift+Space"),
     ("clearData", "Clear browsing data", "Ctrl+Shift+Delete"), ("fullscreen", "Full screen", "F11"),
+    ("zoomIn", "Zoom in", "Ctrl+OemPlus"), ("zoomOut", "Zoom out", "Ctrl+OemMinus"), ("zoomReset", "Reset zoom", "Ctrl+0"),
 ];
 /// Fixed extras that everyone's fingers already know.
 const EXTRA: &[(&str, &str)] = &[
     ("F5", "reload"), ("Ctrl+F5", "hardReload"), ("Alt+D", "focusAddress"), ("F6", "focusAddress"), ("Ctrl+K", "focusAddress"), ("Ctrl+F4", "closeTab"),
     ("Ctrl+PageDown", "nextTab"), ("Ctrl+PageUp", "prevTab"), ("Escape", "stop"), ("Ctrl+Shift+W", "closeWindow"), ("Ctrl+9", "tabLast"),
+    ("Ctrl+Add", "zoomIn"), ("Ctrl+Shift+OemPlus", "zoomIn"), ("Ctrl+Subtract", "zoomOut"), ("Ctrl+Shift+OemMinus", "zoomOut"),
 ];
 
 pub fn keys_for(id: &str) -> String {

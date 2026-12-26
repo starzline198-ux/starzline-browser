@@ -62,6 +62,9 @@ impl Text {
     pub fn serif(&self, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Georgia"), DWRITE_TEXT_RANGE { startPosition: 0, length: len }) }; }
     pub fn mono(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Consolas"), DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
     /// Where a run of characters ends up, one box per line.
+    /// The place in the text nearest a point, counted the way Windows counts.
+    pub fn place(&self, x: f32, y: f32) -> u32 { let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default()); let _ = unsafe { self.0.HitTestPoint(x, y, &mut after, &mut inside, &mut m) }; m.textPosition + if windows::core::BOOL::as_bool(after) { m.length } else { 0 } }
+    pub fn again(&self) -> Self { Self(self.0.clone()) }
     pub fn boxes(&self, at: u32, len: u32) -> Vec<Rect> { unsafe { let mut n = 0; let _ = self.0.HitTestTextRange(at, len, 0.0, 0.0, None, &mut n); let mut m = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize]; if self.0.HitTestTextRange(at, len, 0.0, 0.0, Some(&mut m), &mut n).is_err() { return vec![] } m.iter().map(|m| Rect::new(m.left, m.top, m.width, m.height)).collect() } }
 }
 /// Width and height of one line of text.

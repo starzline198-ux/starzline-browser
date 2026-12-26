@@ -27,7 +27,7 @@ fn find(url: &str, source: &str, private: bool) -> Answer {
     match path {
         "/favicon" => { let q = u.query_pairs().find(|q| q.0 == "u").map(|q| q.1.into_owned()).or_else(|| u.query_pairs().next().map(|q| q.1.into_owned()))?; Some((favicons::bytes(&q)?.into(), "image/png")) }
         "/background" => Some((std::fs::read(paths::file("background.img")).ok()?.into(), "image/jpeg")),
-        _ => { let f = FILES.iter().find(|f| f.0 == path)?; let kind = match path.rsplit('.').next() { Some("js") => "text/javascript; charset=utf-8", Some("css") => "text/css; charset=utf-8", Some("svg") => "image/svg+xml", _ => "image/png" }; Some((f.1.into(), kind)) }
+        _ => { let f = FILES.iter().find(|f| f.0 == path)?; let kind = match path.rsplit('.').next() { Some("js") => "text/javascript; charset=utf-8", Some("css") => "text/css; charset=utf-8", Some("svg") => "image/svg+xml", Some("webp") => "image/webp", _ => "image/png" }; Some((f.1.into(), kind)) }
     }
 }
 pub fn serve(t: &Rc<Tab>, a: &ICoreWebView2WebResourceRequestedEventArgs) {
@@ -40,6 +40,9 @@ fn html(page: &str, title: &str, private: bool) -> String {
     let [a, on, text] = theme::accent_hex(private); let script = if page == "private" { "newtab" } else { page };
     format!("<!DOCTYPE html><html lang=\"en\" data-theme=\"{}\" data-private=\"{}\" data-density=\"{}\" style=\"--accent:{a};--on-accent:{on};--accent-text:{text}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{title}</title><link rel=\"stylesheet\" href=\"/ui.css\"></head><body data-page=\"{page}\"><script type=\"module\" src=\"/{script}.js\"></script></body></html>", if private || theme::is_dark() { "dark" } else { "light" }, private as u8, settings::cur().density)
 }
+
+/// Whether a wallpaper by this name comes with Starzline.
+pub fn has_wall(id: &str) -> bool { let start = format!("/walls/{id}."); !id.is_empty() && FILES.iter().any(|f| f.0.starts_with(&start)) }
 
 #[cfg(test)]
 mod tests {

@@ -17,7 +17,7 @@ pub struct Item { pub text: String, pub icon: &'static str, pub pic: Option<Rc<P
 pub fn item(icon: &'static str, text: impl Into<String>, keys: &str, f: impl Fn() + 'static) -> Item { Item { text: text.into(), icon, keys: pretty(keys), run: Some(Rc::new(f)), ..Default::default() } }
 pub fn line() -> Item { Item { line: true, ..Default::default() } }
 impl Item { pub fn off_if(self, off: bool) -> Self { Self { off, ..self } } }
-pub fn pretty(k: &str) -> String { k.replace("Escape", "Esc").replace("PageDown", "PgDn").replace("PageUp", "PgUp").replace("Delete", "Del") }
+pub fn pretty(k: &str) -> String { k.replace("Escape", "Esc").replace("PageDown", "PgDn").replace("PageUp", "PgUp").replace("Delete", "Del").replace("OemPlus", "Plus").replace("OemMinus", "Minus") }
 
 const ROW: f32 = 32.0; const GAP: f32 = 9.0; const PAD: f32 = 5.0;
 struct Menu { items: Vec<Item>, at: Cell<Option<usize>>, scroll: Cell<f32>, sub: RefCell<Option<(usize, Rc<Popup>)>>, over: Cell<Option<usize>> }

@@ -1,13 +1,14 @@
 //! The main menu, a tab's menu, and the small panels that open from the toolbar.
-use super::gfx::{Rect, font};
+use super::gfx::{Align, font, layout, Rect};
 use super::input::{self, Edit};
 use super::menus::{self, Item, item, line};
 use super::popup::{self, Kind, Place, Popup};
 use super::surface::{El, Ui, act};
 use super::window::Window;
-use crate::core::{accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, omnibox, settings, shell};
+use crate::core::{accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, fileicon, omnibox, settings, shell};
 use crate::engine::{com::{get, h, text}, env, shield, tab::{State, Tab}};
 use crate::{app, ask, exec};
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -35,6 +36,12 @@ pub fn download_status(d: &Download) -> String {
     let left = if d.total > 0 { (d.total - d.received) as f64 / d.speed } else { 0.0 }; s += &format!(" at {}/s", shell::size(d.speed)); if left < 1.0 { s } else if left >= 3600.0 { s + &format!(", {} h left", (left / 3600.0) as i64) } else if left > 60.0 { s + &format!(", {} min left", (left / 60.0) as i64) } else { s + &format!(", {} s left", left as i64) }
 }
 
+/// The same in fewer words, for the small panel: "2.3/3.8 MB \u{2022} 2 s left".
+fn brief(d: &Download) -> String {
+    let (got, all) = (shell::size(d.received as f64), shell::size(d.total as f64)); let unit = |s: &str| s.rsplit(' ').next().unwrap_or("").to_string(); let s = if d.total <= 0 { got } else if unit(&got) == unit(&all) { format!("{}/{all}", got.split(' ').next().unwrap_or("")) } else { format!("{got} of {all}") };
+    if d.state == "paused" { return s + " \u{2022} Paused" } if d.speed <= 0.0 || d.total <= 0 { return s } let left = (d.total - d.received).max(0) as f64 / d.speed; s + &if left >= 3600.0 { format!(" \u{2022} {} h left", (left / 3600.0) as i64) } else if left > 60.0 { format!(" \u{2022} {} min left", (left / 60.0) as i64) } else { format!(" \u{2022} {} s left", (left as i64).max(1)) }
+}
+
 impl Window {
     pub fn panel(self: &Rc<Self>, from: &str, place: Place, draw: impl Fn(&mut Ui, &Rc<Window>) + 'static) -> Option<Rc<Popup>> {
         popup::close_all(); let at = self.surface().el(from).map(|e| e.rect).unwrap_or(self.address.rect()); let me = Rc::downgrade(self); Popup::open(self.hwnd(), self.private, Kind::Panel, place, self.surface().to_screen(at), (self.hwnd(), from), move |ui| if let Some(w) = me.upgrade() { draw(ui, &w) })
@@ -47,15 +54,14 @@ impl Window {
         let recent: Vec<Item> = self.closed.borrow().iter().rev().take(10).map(|(t, _)| { let (w, one) = (self.clone(), t.clone()); item("", if t.title.is_empty() { omnibox::display(&t.url) } else { t.title.clone() }, "", move || { w.open_saved(&one, None, true); }) }).collect(); let none = recent.is_empty();
         let w = self.clone(); let zoom = Item { text: "Zoom".into(), icon: "zoom-in", custom: Some(Rc::new(move |ui, r| {
             let now = w.zoom(); let p = ui.p; ui.line("Zoom", Rect::new(r.x, r.y, 90.0, r.h), font(13.0), p.text); let mut x = r.right() - 148.0; let mut b = |ui: &mut Ui, w2: f32, icon, name: &'static str, f: Rc<dyn Fn()>| { ui.icon_button(Rect::new(x, r.y + 3.0, w2, 26.0), icon, 14.0, p.text, act(name, name, move || f())); x += w2; };
-            let z = |by: f64| { let w = w.clone(); Rc::new(move || { let n = w.zoom(); w.set_zoom(((n * 10.0 + by).round() / 10.0).clamp(0.25, 5.0)); popup::redraw_all() }) as Rc<dyn Fn()> }; b(ui, 30.0, "minus", "Zoom out", z(-1.0)); let at = r.right() - 118.0; b(ui, 44.0, "", "Reset zoom", { let w = w.clone(); Rc::new(move || { w.set_zoom(1.0); popup::redraw_all() }) }); ui.line_mid(&format!("{}%", (now * 100.0).round()), Rect::new(at, r.y, 44.0, r.h), font(13.0), p.text); b(ui, 30.0, "plus", "Zoom in", z(1.0));
+            let z = |c: &'static str| { let w = w.clone(); Rc::new(move || w.run(c)) as Rc<dyn Fn()> }; b(ui, 30.0, "minus", "Zoom out", z("zoomOut")); let at = r.right() - 118.0; b(ui, 44.0, "", "Reset zoom", z("zoomReset")); ui.line_mid(&format!("{}%", (now * 100.0).round()), Rect::new(at, r.y, 44.0, r.h), font(13.0), p.text); b(ui, 30.0, "plus", "Zoom in", z("zoomIn"));
             let full = w.clone(); b(ui, 34.0, "maximize", "Full screen", Rc::new(move || { popup::close_all(); full.run("fullscreen") }));
         })), ..Default::default() };
         let items = vec![c("New tab", "plus", "newTab"), c("New window", "app-window", "newWindow"), c("New private window", "eye-off", "newPrivate"), line(), c("History", "clock", "history"), Item { text: "Recently closed".into(), icon: "history", sub: recent, off: none, ..Default::default() }, c("Bookmarks", "bookmark", "bookmarks"), c("Downloads", "download", "downloads"), page("Extensions", "puzzle", "extensions"), line(),
             c("Memory manager", "gauge", "memory"), c("Suspend background tabs", "moon", "suspendOthers"), line(), zoom, item("search", "Find on page", "Ctrl+F", move || w1.find_on_page()), item("printer", "Print", "Ctrl+P", move || if let Some(v) = w2.active().and_then(|t| t.core()).and_then(|v| v.cast::<ICoreWebView2_16>().ok()) { let _ = unsafe { v.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) }; }), line(), page("Settings", "settings", "settings"), item("x", "Exit", "", app::quit)];
         let Some(e) = self.surface().el("menu") else { return }; popup::close_all(); let p = menus::show(self.hwnd(), self.private, Place::Right, self.surface().to_screen(e.rect), (self.hwnd(), "menu"), items); self.borrow_keys(p)
     }
-    pub fn zoom(&self) -> f64 { self.active().and_then(|t| t.controller()).map_or(1.0, |c| get(|p| unsafe { c.ZoomFactor(p) })) }
-    pub fn set_zoom(&self, z: f64) { if let Some(c) = self.active().and_then(|t| t.controller()) { let _ = unsafe { c.SetZoomFactor(z) }; } }
+    pub fn zoom(&self) -> f64 { self.active().map_or(1.0, |t| crate::core::zoom::of(&t.address(), t.private)) }
     fn find_on_page(self: &Rc<Self>) {
         let Some(v) = self.active().and_then(|t| t.core()) else { return }; self.focus_page(); let go = || -> windows::core::Result<()> { unsafe { let e = v.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment15>()?; let o = e.CreateFindOptions()?; o.SetFindTerm(&h(""))?; v.cast::<ICoreWebView2_28>()?.Find()?.Start(&o, None) } }; if let Err(e) = go() { crate::core::paths::log(format!("Find: {e}")) }
     }
@@ -150,15 +156,36 @@ impl Window {
 
     // ---------- downloads ----------
     pub fn show_downloads(self: &Rc<Self>) {
-        if self.minimized() || self.full() { return } let Some(p) = self.panel("downloads", Place::Right, |ui, w| {
-            let wide = 386.0; let p = ui.p; ui.line("Downloads", Rect::new(16.0, 14.0, 300.0, 20.0), font(14.0).bold(), p.text); ui.note("Downloads", Rect::new(16.0, 14.0, 300.0, 20.0)); let mut y = 42.0; let some: Vec<_> = downloads::all().into_iter().take(5).collect(); if some.is_empty() { y += ui.para("Files you download will show up here.", 16.0, y, wide - 32.0, font(12.5), p.text2) + 10.0 }
+        if self.minimized() || self.full() { return } let there: RefCell<HashMap<String, bool>> = Default::default(); let began = std::time::Instant::now();
+        let Some(p) = self.panel("downloads", Place::Right, move |ui, w| {
+            let wide = 330.0; let p = ui.p; let head = Rect::new(20.0, 14.0, 250.0, 28.0); ui.line("Recent download history", head, font(15.5).bold(), p.text); ui.note("Recent download history", head); ui.icon_button(Rect::new(wide - 46.0, 13.0, 30.0, 30.0), "x", 17.0, p.text, El { tip: "Close".into(), ..act("shut", "Close downloads", popup::close_all) });
+            let mut y = 52.0; let some: Vec<_> = downloads::all().into_iter().filter(|d| d.private == w.private).take(5).collect(); if some.is_empty() { y += ui.para("Files you download will show up here.", 20.0, y, wide - 40.0, font(13.0), p.text2) + 14.0 }
             for d in some {
-                let bar = d.running() && d.total > 0; let r = Rect::new(8.0, y, wide - 16.0, if bar { 56.0 } else { 48.0 }); y += r.h; let mut acts: Vec<(&'static str, &str, &'static str)> = vec![]; match d.state.as_str() { "active" => acts.extend([("pause", "Pause", "pause"), ("x", "Cancel", "cancel")]), "paused" => acts.extend([("play", "Resume", "resume"), ("x", "Cancel", "cancel")]), "failed" if d.can_resume => acts.push(("play", "Resume", "resume")), "done" => acts.push(("folder", "Show in folder", "folder")), _ => {} }
-                let info = Rect::new(r.x + 36.0, r.y, r.w - 36.0 - acts.len() as f32 * 30.0 - 8.0, r.h); let done = d.state == "done"; if done { let id = d.id.clone(); ui.row(Rect::new(r.x, r.y + 2.0, info.right() - r.x, r.h - 4.0), false, El { tip: "Open file".into(), hand: true, focusable: true, ..act(format!("open{}", d.id), d.name(), move || downloads::act(&id, "open")) }) } else { ui.note(&d.name(), Rect::new(info.x, r.y, info.w, 24.0)) }
-                let bad = d.state == "failed"; ui.pen.icon(if bad { "circle-alert" } else { "file" }, Rect::new(r.x + 8.0, r.y, 17.0, 48.0), 17.0, if bad { p.danger } else { p.text2 }); ui.line(&d.name(), Rect::new(info.x, r.y + 6.0, info.w, 19.0), font(13.0), p.text); let s = download_status(&d); ui.line(&s, Rect::new(info.x, r.y + 24.0, info.w, 18.0), font(12.0), p.text2); ui.note(&s, Rect::new(info.x, r.y + 24.0, info.w, 18.0));
-                if bar { let k = (d.received as f32 / d.total as f32).clamp(0.0, 1.0); let b = Rect::new(info.x, r.y + 46.0, info.w, 3.0); ui.pen.fill(b, 1.5, p.line); if k > 0.0 { ui.pen.fill(Rect { w: b.w * k, ..b }, 1.5, p.accent) } } let mut x = r.right() - acts.len() as f32 * 30.0; for (icon, name, a) in acts { let id = d.id.clone(); ui.icon_button(Rect::new(x, r.y + 10.0, 28.0, 28.0), icon, 14.0, p.text, El { tip: name.into(), ..act(format!("{a}{}", d.id), name, move || downloads::act(&id, a)) }); x += 30.0 }
+                let (id, run, done, name) = (&d.id, d.running(), d.state == "done", d.name()); let here = !done || *there.borrow_mut().entry(id.clone()).or_insert_with(|| std::path::Path::new(&d.path).exists());
+                // the row stays lit while the pointer is on its buttons, so nothing flickers on the way across
+                let near = !ui.hot().is_empty() && ui.hot().ends_with(id.as_str()) || ui.focus().ends_with(id.as_str()); let k = ui.glide(&format!("row{id}"), if near { 1.0 } else { 0.0 }, 120.0);
+                let mut acts: Vec<(&'static str, &str, &'static str)> = vec![]; match d.state.as_str() { "active" => acts.extend([("pause", "Pause", "pause"), ("x", "Cancel", "cancel")]), "paused" => acts.extend([("play", "Resume", "resume"), ("x", "Cancel", "cancel")]), "done" if here => acts.extend([("folder", "Show in folder", "folder"), ("external-link", "Open", "launch")]), _ => { if d.can_resume && !done { acts.push(("play", "Resume", "resume")) } acts.push(("x", "Remove from list", "remove")) } }
+                let (left, side) = (60.0, acts.len() as f32 * 34.0 + 10.0); let room = wide - left - if run { side } else { 18.0 }; let f = font(13.5).bold().line(20.0); let t = layout(&name, f, room, !run, Align::Left); let lines = if run { 20.0 } else { t.size().1.min(40.0) }; let r = Rect::new(0.0, y, wide, lines + if run { 42.0 } else { 32.0 }); y += r.h;
+                if k > 0.0 { ui.pen.fill(r, 0.0, p.hover.fade(k)) } let s = if !here { "Moved or deleted".into() } else if done { format!("{} \u{2022} {}", download_status(&d), shell::ago(d.time)) } else if run { brief(&d) } else { download_status(&d) };
+                let open = done && here; if open { let i = id.clone(); ui.add(El { rect: r, arrow: true, focusable: true, ..act(format!("open{id}"), name.clone(), move || downloads::act(&i, "open")) }); if ui.focus() == format!("open{id}") { ui.pen.outline(r.inset(2.0), 8.0, 2.0, p.accent) } } else { ui.note(&name, Rect::new(left, r.y + 6.0, room, lines)) }
+                let ir = Rect::new(23.0, r.y + 7.0, 22.0, 22.0); let faint = if here && matches!(d.state.as_str(), "done" | "active" | "paused") { 1.0 } else { 0.45 }; match fileicon::get(&d.path) { Some(i) => ui.pen.picture(&i, ir, faint), None => ui.pen.icon("file", ir, 19.0, p.text2.fade(faint)) }
+                ui.clip(Rect::new(left, r.y + 6.0, room, lines)); ui.draw_text(left, r.y + 6.0, &t, p.text.fade(if faint < 1.0 { 0.7 } else { 1.0 })); ui.unclip(); let sr = Rect::new(left, r.y + 6.0 + lines, room, 18.0); ui.line(&s, sr, font(12.0), if d.state == "failed" { p.danger } else { p.text2 }); ui.note(&s, sr);
+                if run {
+                    let b = Rect::new(left, r.bottom() - 11.0, room - 6.0, 4.0); ui.pen.fill(b, 2.0, p.line); let c = if d.state == "paused" { p.text2 } else { p.accent };
+                    if d.total > 0 { let to = (d.received as f32 / d.total as f32).clamp(0.0, 1.0); let v = ui.glide(&format!("bar{id}"), to, 600.0); if v > 0.0 { ui.pen.fill(Rect { w: (b.w * v).max(4.0), ..b }, 2.0, c) } } else if d.state == "active" { ui.again(); let t = began.elapsed().as_secs_f32() * 0.8 % 1.3 - 0.3; let (a, z) = ((b.x + b.w * t).max(b.x), (b.x + b.w * (t + 0.3)).min(b.right())); if z > a { ui.pen.fill(Rect { x: a, w: z - a, ..b }, 2.0, c) } }
+                }
+                // buttons come in over the end of a long name, on a backing that hides what's under them
+                let shown = if run { 1.0 } else { k }; let mut x = wide - side; if !run && k > 0.0 { let b = Rect::new(x - 6.0, r.y, side + 6.0, r.h); ui.pen.fill(b, 0.0, p.raised.fade(k)); ui.pen.fill(b, 0.0, p.hover.fade(k)) }
+                for (icon, what, a) in acts { let i = id.clone(); let go = if a == "launch" { "open" } else { a }; ui.icon_button(Rect::new(x, r.y + 4.0, 31.0, 31.0), icon, 17.0, p.text.fade(shown), El { tip: what.into(), ..act(format!("{a}{id}"), what, move || downloads::act(&i, go)) }); x += 34.0 }
             }
-            let w = w.clone(); ui.text_button(14.0, y + 8.0, 30.0, false, act("all", "See all downloads", move || { popup::close_all(); w.open_internal("downloads") })); ui.want(wide, y + 52.0)
-        }) else { return }; let me = Rc::downgrade(self); p.on_closed(move || if let Some(w) = me.upgrade() { w.downloads_panel.borrow_mut().take(); }); *self.downloads_panel.borrow_mut() = Some(p.clone()); p.show()
+            let r = Rect::new(0.0, y + 4.0, wide, 44.0); let w1 = w.clone(); let k = ui.glide("rowall", if ui.hot() == "all" { 1.0 } else { 0.0 }, 120.0); if k > 0.0 { ui.pen.fill(r, 0.0, p.hover.fade(k)) } if ui.focus() == "all" { ui.pen.outline(r.inset(2.0), 8.0, 2.0, p.accent) } ui.add(El { rect: r, focusable: true, ..act("all", "Full download history", move || { popup::close_all(); w1.open_internal("downloads") }) }); ui.line("Full download history", Rect::new(20.0, r.y, 240.0, r.h), font(13.5).bold(), p.text); ui.pen.icon("external-link", Rect::new(wide - 40.0, r.y, 20.0, r.h), 17.0, p.text2); ui.want(wide, y + 54.0)
+        }) else { return }; let me = Rc::downgrade(self); p.on_closed(move || if let Some(w) = me.upgrade() { w.downloads_panel.borrow_mut().take(); }); *self.downloads_panel.borrow_mut() = Some(p.clone());
+        p.surface.finger.set(true);
+        // pressing on a finished file and moving away takes the file along
+        let held: Rc<RefCell<Option<(String, f32, f32)>>> = Default::default(); let (h1, s1) = (held.clone(), Rc::downgrade(&p.surface)); *p.surface.grab.borrow_mut() = Some(Rc::new(move |x, y, _| { let id = s1.upgrade().and_then(|s| s.hit(x, y)).and_then(|e| e.id.strip_prefix("open").map(String::from)); *h1.borrow_mut() = id.map(|i| (i, x, y)) }));
+        let p1 = Rc::downgrade(&p); *p.surface.drag.borrow_mut() = Some(Rc::new(move |x, y, done| {
+            if done { held.borrow_mut().take(); return } let far = held.borrow().as_ref().is_some_and(|h| (h.1 - x).abs() + (h.2 - y).abs() > 6.0); if !far { return } let Some((id, ..)) = held.borrow_mut().take() else { return }; let (Some(p), Some(d)) = (p1.upgrade(), downloads::find(&id)) else { return };
+            exec::post(move || { popup::hide_tip(); p.holds.set(true); let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() }; shell::drag_file(p.surface.hwnd(), &d.path); p.holds.set(false); p.surface.set_hot(None); p.redraw() })
+        })); p.show()
     }
 }

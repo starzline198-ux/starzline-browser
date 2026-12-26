@@ -3,7 +3,7 @@
 use super::com::{h, text};
 use super::{env, extensions, lifecycle, measure, shield, tab::Tab};
 use crate::ai::client;
-use crate::core::{Res, accounts, bookmarks, commands, downloads, favicons, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
+use crate::core::{Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::core::Interface;
 
 /// A private window's pages may not see or change what's saved.
-const PRIVATE_OK: &[&str] = &["init", "go", "suggest", "open", "settings.get", "downloads", "downloads.do", "memory", "memory.do"];
+const PRIVATE_OK: &[&str] = &["init", "go", "suggest", "open", "settings.get", "downloads", "downloads.do", "downloads.icon", "downloads.drag", "memory", "memory.do"];
 /// Mistakes a person can put right start with this, and aren't worth logging.
 fn oops<T>(s: &str) -> Res<T> { Err(s.into()) }
 
@@ -62,8 +62,10 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "bookmarks.importFile" => { let Some(f) = dialogs::open_file(owner, &[("Bookmark files", "*.html;*.htm")], "") else { return Ok(Value::Null) }; let b = std::fs::read(f).map_err(|e| e.to_string())?; bookmarks::merge(None, Some(bookmarks::parse_html(&String::from_utf8_lossy(&b)))).into() }
         "bookmarks.exportFile" => { let Some(f) = dialogs::save_file(owner, Path::new("Starzline bookmarks.html"), &[("Bookmark file", "*.html")]) else { return Ok(false.into()) }; std::fs::write(f, bookmarks::to_html()).map_err(|e| e.to_string())?; true.into() }
         // downloads
-        "downloads" => downloads::all().iter().filter(|d| d.private == t.private).take(300).map(|d| json!({"id": d.id, "name": d.name(), "url": d.url, "state": d.state, "time": d.time, "canResume": d.can_resume, "status": panels::download_status(d), "done": if d.total > 0 { d.received as f64 / d.total as f64 } else { 0.0 }, "site": host_of(&d.url)})).collect(),
+        "downloads" => downloads::all().iter().filter(|d| d.private == t.private).take(300).map(|d| json!({"id": d.id, "name": d.name(), "url": d.url, "state": d.state, "time": d.time, "canResume": d.can_resume, "there": d.state != "done" || std::path::Path::new(&d.path).exists(), "status": panels::download_status(d), "done": if d.total > 0 { d.received as f64 / d.total as f64 } else { 0.0 }, "site": host_of(&d.url)})).collect(),
         "downloads.do" => { let id = s(&a["id"]); if downloads::find(id).is_some_and(|d| d.private == t.private) { downloads::act(id, s(&a["action"])) } Value::Null } "downloads.clear" => { downloads::clear_finished(); Value::Null }
+        "downloads.icon" => { let Some(d) = downloads::find(s(&a["id"])).filter(|d| d.private == t.private) else { return Ok(Value::Null) }; fileicon::fetch(&d.path).await.map(|p| fileicon::data_url(&p)).into() }
+        "downloads.drag" => { if let Some(d) = downloads::find(s(&a["id"])).filter(|d| d.private == t.private && d.state == "done") && let Some(h) = owner { exec::post(move || { shell::drag_file(h, &d.path); }) } Value::Null }
         "downloads.folder" => { if let Some(f) = dialogs::open_folder(owner, &downloads::folder(), "Save downloads in") { settings::set("downloadPath", f.to_string_lossy().into_owned().into())? } downloads::folder().to_string_lossy().into_owned().into() } "downloads.where" => downloads::folder().to_string_lossy().into_owned().into(),
         // memory
         "memory" => {
@@ -81,7 +83,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         // privacy
         "clear" => {
             let hours = a["hours"].as_f64().unwrap_or(0.0); let all = hours <= 0.0; let from = if all { 0 } else { now() - (hours * 3_600_000.0) as i64 }; let mut k = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
-            if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear() }
+            if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear(); if all { crate::core::zoom::forget() } }
             for (n, v) in [("cookies", COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE), ("cache", COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE), ("passwords", COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE), ("autofill", COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL)] { if wants(a, n) { k |= v } }
             if k.0 != 0 { let p = profile()?.cast::<ICoreWebView2Profile2>().map_err(|e| e.message())?; let (from, to) = (from as f64 / 1000.0, now() as f64 / 1000.0 + 60.0); ask!(done ClearBrowsingDataCompletedHandler, |cb| p.ClearBrowsingDataInTimeRange(k, from, to, &cb)).map_err(|e| e.message())? } Value::Null
         }

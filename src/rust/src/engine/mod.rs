@@ -3,6 +3,7 @@
 pub mod com;
 pub mod bridge;
 pub mod env;
+pub mod extensions;
 pub mod lifecycle;
 pub mod measure;
 pub mod menu;

@@ -23,3 +23,10 @@ pub fn size(b: f64) -> String {
     const K: f64 = 1024.0; const M: f64 = K * K; const G: f64 = M * K;
     if b >= G { format!("{:.1} GB", b / G) } else if b >= 100.0 * M { format!("{:.0} MB", b / M) } else if b >= M { format!("{:.1} MB", b / M) } else if b >= K { format!("{:.0} KB", b / K) } else { format!("{} bytes", b as i64) }
 }
+
+/// Unpacks a .zip with the copy of tar that comes with Windows, which refuses names that lead outside the folder.
+pub fn unzip(zip: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt; const NO_WINDOW: u32 = 0x0800_0000;
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()); let done = std::process::Command::new(format!(r"{root}\System32\tar.exe")).arg("-xf").arg(zip).arg("-C").arg(to).creation_flags(NO_WINDOW).output().map_err(super::say)?;
+    if done.status.success() { Ok(()) } else { Err("That file couldn't be unpacked. It may be damaged.".into()) }
+}

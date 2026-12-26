@@ -1,12 +1,13 @@
 //! The only door between starzline:// pages and the program. Each request names a command from this list;
 //! messages from anything other than our own pages are dropped before they get here.
-use super::com::{h, text, yes};
-use super::{env, lifecycle, measure, shield, tab::Tab};
+use super::com::{h, text};
+use super::{env, extensions, lifecycle, measure, shield, tab::Tab};
 use crate::ai::client;
 use crate::core::{Res, accounts, bookmarks, commands, downloads, favicons, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -32,8 +33,8 @@ fn list(v: Vec<history::Entry>) -> Value { v.iter().map(entry).collect() }
 fn to_json(v: impl serde::Serialize) -> Res<Value> { serde_json::to_value(v).map_err(|e| e.to_string()) }
 fn web(typed: &str) -> Res<String> { let r = omnibox::resolve(typed, false); if r.search || !omnibox::is_web_url(&r.url) { oops("That isn't a web address") } else { Ok(r.url) } }
 fn wants(a: &Value, k: &str) -> bool { a["what"].as_array().is_some_and(|l| l.iter().any(|x| x == k)) }
-fn ext_map() -> Map<String, Value> { std::fs::read(paths::file("extensions.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
-fn popup_of(id: &str) -> String { ext_map().get(id).and_then(Value::as_str).unwrap_or("").into() }
+thread_local! { static CHOSEN: RefCell<Option<extensions::Found>> = const { RefCell::new(None) }; } // picked, and waiting for a yes
+async fn found_in(source: &str) -> Vec<extensions::Found> { let id = source.to_string(); exec::background(move || import::find().into_iter().find(|x| x.id == id && !x.firefox).map(|x| extensions::find(&x.dir)).unwrap_or_default()).await.unwrap_or_default() }
 fn show_in_front(w: &Rc<Window>, f: impl FnOnce(&Rc<Window>)) { f(w); w.show_in_front() }
 
 async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
@@ -91,13 +92,17 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         // keyboard
         "keys" => commands::ALL.iter().map(|c| json!({"id": c.0, "name": c.1, "keys": commands::keys_for(c.0), "standard": c.2})).collect(), "keys.set" => { set_keys(s(&a["id"]), s(&a["keys"]))?; Value::Null }
         // extensions
-        "extensions" => { let p = profile()?; shield::extensions(&p).await.map_err(|e| e.message())?.iter().map(|x| (text(|p| unsafe { x.Id(p) }), text(|p| unsafe { x.Name(p) }), yes(|p| unsafe { x.IsEnabled(p) }))).filter(|x| x.1 != shield::NAME && !x.1.starts_with("Microsoft")).map(|x| json!({"id": x.0, "name": x.1, "on": x.2, "popup": popup_of(&x.0)})).collect() }
-        "extensions.add" => {
-            let Some(f) = dialogs::open_folder(owner, Path::new(""), "Choose the unpacked extension's folder") else { return Ok(false.into()) }; let Ok(m) = std::fs::read(f.join("manifest.json")) else { return oops("That folder has no manifest.json in it") }; let m: Value = serde_json::from_slice(m.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&m)).unwrap_or_default();
-            let x = shield::add(&profile()?, &f.to_string_lossy()).await.map_err(|e| format!("The extension couldn't be added: {}", e.message()))?; if let Some(x) = x { let mut map = ext_map(); let p = if m["action"].is_object() { &m["action"] } else { &m["browser_action"] }; map.insert(text(|p| unsafe { x.Id(p) }), s(&p["default_popup"]).into()); std::fs::write(paths::file("extensions.json"), Value::Object(map).to_string()).map_err(|e| e.to_string())? } true.into()
+        "extensions" => extensions::list(&profile()?).await?,
+        "extensions.choose" => {
+            CHOSEN.take(); let f = if s(&a["kind"]) == "file" { dialogs::open_file(owner, &[("Extensions", "*.zip;*.crx")], "Choose the extension you downloaded") } else { dialogs::open_folder(owner, Path::new(""), "Choose the unpacked extension's folder") }; let Some(f) = f else { return Ok(Value::Null) };
+            let x = exec::background(move || if f.is_dir() { extensions::Found::read(&f, "") } else { extensions::open_file(&f) }).await.ok_or("It couldn't be read")??; let v = x.json(); if x.too_old() { extensions::tidy(); return oops("It's an older kind of extension that Chromium browsers no longer run") } CHOSEN.set(Some(x)); v
         }
-        "extensions.toggle" | "extensions.remove" => { let p = profile()?; for x in shield::extensions(&p).await.map_err(|e| e.message())? { if text(|p| unsafe { x.Id(p) }) == s(&a["id"]) { if name == "extensions.remove" { shield::remove(&x).await } else { let on = a["on"] == true; ask!(done BrowserExtensionEnableCompletedHandler, |cb| x.Enable(on, &cb)) }.map_err(|e| e.message())? } } Value::Null }
-        "extensions.open" => { let id = s(&a["id"]); let p = popup_of(id); if !p.is_empty() { w.open_tab(Some(&format!("chrome-extension://{id}/{}", p.trim_start_matches('/'))), true, Some(t)); } Value::Null }
+        "extensions.add" => { let r = match CHOSEN.take() { Some(x) if a["yes"] == true => extensions::add(&profile()?, x).await, _ => Ok(()) }; let _ = exec::background(extensions::tidy).await; r?; Value::Null }
+        "extensions.found" => found_in(s(&a["source"])).await.iter().map(extensions::Found::json).collect(),
+        "extensions.bring" => { let Some(x) = found_in(s(&a["source"])).await.into_iter().find(|x| x.id == s(&a["id"])) else { return oops("It's no longer there") }; extensions::add(&profile()?, x).await?; Value::Null }
+        "extensions.toggle" => { for x in shield::extensions(&profile()?).await.map_err(|e| e.message())? { if text(|p| unsafe { x.Id(p) }) == s(&a["id"]) { let on = a["on"] == true; ask!(done BrowserExtensionEnableCompletedHandler, |cb| x.Enable(on, &cb)).map_err(|e| e.message())? } } Value::Null }
+        "extensions.remove" => { extensions::remove(&profile()?, s(&a["id"])).await?; Value::Null }
+        "extensions.open" => { if let Some(u) = extensions::page(s(&a["id"]), if a["options"] == true { "options" } else { "popup" }) { w.open_tab(Some(&u), true, Some(t)); } Value::Null }
         // moving in from another browser
         "import.sources" => exec::background(import::find).await.unwrap_or_default().iter().map(|x| json!({"id": x.id, "browser": x.browser, "profile": x.profile, "firefox": x.firefox})).collect(),
         "import.run" => { let all = exec::background(import::find).await.unwrap_or_default(); let Some(x) = all.iter().find(|x| x.id == s(&a["id"])) else { return oops("That browser profile is no longer there") }; to_json(import::run(x, import::Want { bookmarks: wants(a, "bookmarks"), history: wants(a, "history"), downloads: wants(a, "downloads"), shortcuts: wants(a, "shortcuts") }))? }

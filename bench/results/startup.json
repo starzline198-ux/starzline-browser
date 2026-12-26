@@ -1,0 +1,364 @@
+{
+ "date": "2026-12-26",
+ "what": "Milliseconds from starting the program, with a made-up profile. The website is a small page on this PC. A game was running on the PC during some of it.",
+ "runs": [
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "window made",
+   "firstRunMs": 244,
+   "laterMedianMs": 244,
+   "laterMs": [
+    272,
+    292,
+    244,
+    239,
+    214
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "page finished",
+   "firstRunMs": 1713,
+   "laterMedianMs": 1506,
+   "laterMs": [
+    1471,
+    1506,
+    1553,
+    1550,
+    1407
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "page drawn",
+   "firstRunMs": 2102,
+   "laterMedianMs": 1726,
+   "laterMs": [
+    1681,
+    1726,
+    1778,
+    1768,
+    1666
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 1,
+   "opening": "website",
+   "step": "window made",
+   "firstRunMs": 236,
+   "laterMedianMs": 277,
+   "laterMs": [
+    277,
+    294,
+    274,
+    260,
+    282
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 1,
+   "opening": "website",
+   "step": "page finished",
+   "firstRunMs": 2118,
+   "laterMedianMs": 1982,
+   "laterMs": [
+    1948,
+    2036,
+    1955,
+    1982,
+    2007
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "window made",
+   "firstRunMs": 193,
+   "laterMedianMs": 212,
+   "laterMs": [
+    212,
+    179,
+    187,
+    431,
+    312
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "window painted",
+   "firstRunMs": 213,
+   "laterMedianMs": 237,
+   "laterMs": [
+    237,
+    207,
+    212,
+    505,
+    349
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "page finished",
+   "firstRunMs": 2064,
+   "laterMedianMs": 1682,
+   "laterMs": [
+    1673,
+    1659,
+    1682,
+    3277
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "new tab",
+   "step": "page drawn",
+   "firstRunMs": 2164,
+   "laterMedianMs": 1771,
+   "laterMs": [
+    1705,
+    1730,
+    1771,
+    3273
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "website",
+   "step": "window made",
+   "firstRunMs": 195,
+   "laterMedianMs": 194,
+   "laterMs": [
+    228,
+    173,
+    194,
+    184,
+    223
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "website",
+   "step": "window painted",
+   "firstRunMs": 216,
+   "laterMedianMs": 218,
+   "laterMs": [
+    253,
+    199,
+    218,
+    209,
+    253
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 1,
+   "opening": "website",
+   "step": "page finished",
+   "firstRunMs": 2010,
+   "laterMedianMs": 1421,
+   "laterMs": [
+    1432,
+    1374,
+    1421,
+    1428,
+    1416
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "window made",
+   "firstRunMs": 222,
+   "laterMedianMs": 230,
+   "laterMs": [
+    225,
+    240,
+    230,
+    330,
+    202
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "page finished",
+   "firstRunMs": 1499,
+   "laterMedianMs": 1412,
+   "laterMs": [
+    1412,
+    1444,
+    1377,
+    1668,
+    1379
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "page drawn",
+   "firstRunMs": 1929,
+   "laterMedianMs": 1628,
+   "laterMs": [
+    1617,
+    1679,
+    1619,
+    1893,
+    1628
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 2,
+   "opening": "website",
+   "step": "window made",
+   "firstRunMs": 216,
+   "laterMedianMs": 261,
+   "laterMs": [
+    261,
+    278,
+    263,
+    240,
+    261
+   ]
+  },
+  {
+   "build": "before (aa30ce9 with timing marks)",
+   "turn": 2,
+   "opening": "website",
+   "step": "page finished",
+   "firstRunMs": 2007,
+   "laterMedianMs": 2069,
+   "laterMs": [
+    1894,
+    2127,
+    2069,
+    2022,
+    2079
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "window made",
+   "firstRunMs": 196,
+   "laterMedianMs": 189,
+   "laterMs": [
+    222,
+    234,
+    189,
+    184,
+    182
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "window painted",
+   "firstRunMs": 217,
+   "laterMedianMs": 223,
+   "laterMs": [
+    253,
+    266,
+    223,
+    206,
+    211
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "page finished",
+   "firstRunMs": 1689,
+   "laterMedianMs": 1657,
+   "laterMs": [
+    1680,
+    1787,
+    1645,
+    1642,
+    1657
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "new tab",
+   "step": "page drawn",
+   "firstRunMs": 1762,
+   "laterMedianMs": 1731,
+   "laterMs": [
+    1754,
+    1839,
+    1731,
+    1694,
+    1698
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "website",
+   "step": "window made",
+   "firstRunMs": 171,
+   "laterMedianMs": 204,
+   "laterMs": [
+    232,
+    182,
+    204,
+    200,
+    204
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "website",
+   "step": "window painted",
+   "firstRunMs": 195,
+   "laterMedianMs": 229,
+   "laterMs": [
+    263,
+    207,
+    229,
+    223,
+    230
+   ]
+  },
+  {
+   "build": "after (e7c5b7e)",
+   "turn": 2,
+   "opening": "website",
+   "step": "page finished",
+   "firstRunMs": 2098,
+   "laterMedianMs": 1427,
+   "laterMs": [
+    1591,
+    1412,
+    1427,
+    1528,
+    1385
+   ]
+  }
+ ]
+}

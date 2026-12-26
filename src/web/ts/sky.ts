@@ -12,7 +12,7 @@ export function paint(c: HTMLCanvasElement, light: boolean, isPrivate: boolean) 
     const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(LAT) - Math.tan(d) * Math.cos(LAT)); if (Math.abs(az) > span * rad * .7) return null; // 0 is due south
     const y = h - alt * unit; return y < -40 ? null : [w / 2 + az * unit * Math.cos(alt * .6), y];
   };
-  g.strokeStyle = light ? "rgb(64 84 130/.17)" : isPrivate ? "rgb(201 182 255/.15)" : "rgb(166 184 230/.15)"; g.lineWidth = 1; g.beginPath();
+  g.strokeStyle = light ? "rgb(64 84 130/.17)" : isPrivate ? "rgb(201 182 255/.15)" : document.documentElement.dataset.theme === "blue" ? "rgb(166 184 230/.15)" : "rgb(210 214 226/.14)"; g.lineWidth = 1; g.beginPath();
   for (const f of figures) for (let i = 2; i < f.length; i += 2) { const a = at(f[i - 2]! / 10, f[i - 1]! / 10), b = at(f[i]! / 10, f[i + 1]! / 10); if (a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 260) { g.moveTo(...a); g.lineTo(...b); } }
   g.stroke();
   for (let i = 0; i < stars.length; i += 4) {

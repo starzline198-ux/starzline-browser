@@ -65,7 +65,7 @@ thread_local! { static FILE: Cell<Option<&'static JsonFile<SettingsData>>> = con
 fn file() -> &'static JsonFile<SettingsData> { FILE.get().expect("settings are loaded first") }
 
 const CHOICES: &[(&str, &[&str])] = &[
-    ("theme", &["system", "dark", "light"]),
+    ("theme", &["system", "dark", "blue", "light"]),
     ("accent", &["capella", "arcturus", "antares", "spica", "rigel", "vega", "sirius"]),
     ("density", &["comfortable", "compact"]),
     ("tabStyle", &["floating", "attached"]),

@@ -4,7 +4,7 @@
 //! the mouse, the keyboard and screen readers, so they can't disagree with what's on screen.
 use super::gfx::{Align, Canvas, Font, Pen, Rect, Text, font, layout, measure};
 use super::theme::{self, Color, Palette};
-use super::{input, popup, uia};
+use super::{clock, input, popup, uia};
 use crate::exec::{self, Timer};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -41,9 +41,12 @@ pub struct El {
 impl El { fn live(&self) -> bool { self.click.is_some() || self.press.is_some() || self.middle.is_some() || self.right.is_some() || !self.tip.is_empty() || self.text_cursor } }
 
 #[derive(Clone, Copy)]
-struct Anim { from: f32, to: f32, start: Instant, ms: f32 }
+struct Anim { from: f32, to: f32, start: Instant, ms: f32, /** How fast it was already going, so a change of mind halfway isn't a jolt. */ speed: f32 }
 impl Anim {
-    fn now(&self) -> f32 { let k = if self.ms <= 0.0 { 1.0 } else { (self.start.elapsed().as_secs_f32() * 1000.0 / self.ms).min(1.0) }; let e = 1.0 - (1.0 - k).powi(3); self.from + (self.to - self.from) * e }
+    /// A spring that settles without swinging past: where it is, and how fast it's going.
+    fn at(&self) -> (f32, f32) {
+        const W: f32 = 8.5; let t = if self.ms <= 0.0 { 1.0 } else { self.start.elapsed().as_secs_f32() * 1000.0 / self.ms }; if t >= 1.0 { return (self.to, 0.0) } let a = self.from - self.to; let b = self.speed + W * a; let e = (-W * t).exp(); (self.to + (a + b * t) * e, (b - W * (a + b * t)) * e)
+    }
     fn moving(&self) -> bool { self.start.elapsed().as_secs_f32() * 1000.0 < self.ms }
 }
 /// Whether the person has animations switched on in Windows.
@@ -59,7 +62,8 @@ pub struct Surface {
     /// How far down the drawing goes, in units. The rest of the window belongs to the page. None is all of it.
     pub extent: Cell<Option<f32>>, /// Buttons here show a finger, as on a website. The toolbar and menus keep the arrow, as in Chrome.
     pub finger: Cell<bool>, pub raised: Cell<bool>, pub changed: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub wheel: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub drag: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, /// Told where the button went down, and whether it was a double click.
-    pub grab: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>,
+    pub grab: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>, wants: Cell<bool>, /// Moves the window itself, once a frame, for as long as it says there's more to do.
+    pub tick: RefCell<Option<Rc<dyn Fn() -> bool>>>,
 }
 
 const CLASS: PCWSTR = w!("Starzline");
@@ -71,7 +75,7 @@ fn register() {
 impl Surface {
     pub fn new(parent: Option<HWND>, title: &str, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, at: (i32, i32, i32, i32), private: bool, hook: Option<Hook>, draw: impl Fn(&mut Ui) + 'static) -> Option<Rc<Self>> {
         register();
-        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), grab: Default::default(), finger: Default::default(), frames: Cell::new(false) });
+        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), grab: Default::default(), finger: Default::default(), frames: Cell::new(false), wants: Cell::new(false), tick: Default::default() });
         let h = unsafe { CreateWindowExW(ex, CLASS, &HSTRING::from(title), style, at.0, at.1, at.2, at.3, parent, None, None, Some(Rc::into_raw(s.clone()).cast())) }; // the window owns this reference until it's destroyed
         h.is_ok().then_some(s)
     }
@@ -107,8 +111,9 @@ impl Surface {
         let changed = { let mut s = self.st.borrow_mut(); let changed = s.els.len() != els.len() || s.els.iter().zip(&els).any(|(a, b)| a.id != b.id); s.els = els; s.anims = anims; let grew = want.is_some() && want != s.want; s.want = want; (changed, grew) };
         if changed.0 { uia::structure_changed(self) }
         if changed.1 && let (Some(f), Some((w, h))) = (self.changed.borrow().clone(), want) { exec::post(move || f(w, h)) }
-        if moving && !self.frames.replace(true) { unsafe { SetTimer(Some(h), 1, 10, None); } }
+        if moving { self.wants.set(true); self.next_frame() }
     }
+    pub fn next_frame(&self) { if !self.frames.replace(true) { clock::next(self.hwnd.get()) } }
     fn paint(&self) { unsafe {
         let h = self.hwnd.get(); self.render(); let mut ps = PAINTSTRUCT::default(); let dc = BeginPaint(h, &mut ps); self.canvas.borrow().paint(dc);
         if let Some(e) = self.extent.get() { let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); r.top = (e * self.scale()).round() as i32; if r.top < r.bottom { let b = CreateSolidBrush(COLORREF(theme::palette(self.private).surface.colorref())); FillRect(dc, &r, b); let _ = DeleteObject(b.into()); } }
@@ -181,7 +186,7 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
         WM_PRINTCLIENT => { s.render(); s.canvas.borrow().paint(HDC(w.0 as *mut _)); LRESULT(0) }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => { s.redraw(); LRESULT(0) }
-        WM_TIMER if w.0 == 1 => { let _ = KillTimer(Some(h), 1); s.frames.set(false); s.redraw(); LRESULT(0) }
+        clock::FRAME => { s.frames.set(false); let f = s.tick.borrow().clone(); if let Some(f) = f { if f() { s.next_frame() } else { *s.tick.borrow_mut() = None } } if s.wants.replace(false) && s.alive() { s.redraw(); let _ = UpdateWindow(h); } LRESULT(0) }
         WM_MOUSEWHEEL => { let f = s.wheel.borrow().clone(); if let Some(f) = f { let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 }; let _ = ScreenToClient(h, &mut p); f(p.y as f32 / s.scale(), (w.0 >> 16) as u16 as i16 as f32 / 120.0); return LRESULT(0) } DefWindowProcW(h, m, w, l) }
         WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let e = s.hot().and_then(|i| s.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if !e.arrow && !e.off && (e.hand || s.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } LRESULT(1) }
         WM_COMMAND if l.0 != 0 => { input::notify(HWND(l.0 as *mut _), (w.0 >> 16) as u32); LRESULT(0) }
@@ -204,10 +209,10 @@ impl Ui<'_> {
     /// A number that glides to a new value whenever that value changes.
     pub fn glide(&mut self, key: &str, to: f32, ms: f32) -> f32 { self.glide_from(key, to, to, ms) }
     pub fn glide_from(&mut self, key: &str, first: f32, to: f32, ms: f32) -> f32 {
-        let ms = if self.motion { ms } else { 0.0 }; let now = Instant::now(); let a = self.anims.entry(key.into()).or_insert(Anim { from: first, to: first, start: now, ms: 0.0 });
-        if (a.to - to).abs() > 0.01 { *a = Anim { from: a.now(), to, start: now, ms } } let v = a.now(); self.moving |= a.moving(); v
+        let ms = if self.motion { ms } else { 0.0 }; let now = Instant::now(); let a = self.anims.entry(key.into()).or_insert(Anim { from: first, to: first, start: now, ms: 0.0, speed: 0.0 });
+        if (a.to - to).abs() > 0.01 { let (from, v) = a.at(); *a = Anim { from, to, start: now, ms, speed: if a.ms > 0.0 { v * ms / a.ms } else { 0.0 } } } let v = a.at().0; let v = if (0.0..=1.0).contains(&a.from) && (0.0..=1.0).contains(&a.to) { v.clamp(0.0, 1.0) } else { v }; self.moving |= a.moving(); v
     }
-    pub fn jump(&mut self, key: &str, to: f32) { self.anims.insert(key.into(), Anim { from: to, to, start: Instant::now(), ms: 0.0 }); }
+    pub fn jump(&mut self, key: &str, to: f32) { self.anims.insert(key.into(), Anim { from: to, to, start: Instant::now(), ms: 0.0, speed: 0.0 }); }
     pub fn forget(&mut self, keep: impl Fn(&str) -> bool) { self.anims.retain(|k, _| keep(k)) }
     /// Asks for another frame soon, for things that keep moving.
     pub fn again(&mut self) { if self.motion { self.moving = true } }
@@ -244,21 +249,23 @@ impl Ui<'_> {
     }
     /// A square button with an icon in it, used across the toolbar and panels.
     pub fn icon_button(&mut self, r: Rect, icon: &'static str, size: f32, c: Color, e: El) {
-        let id = e.id.clone(); let k = self.glide(&format!("h:{id}"), if self.is_hot(&id) && !e.off { 1.0 } else { 0.0 }, if self.is_hot(&id) { 80.0 } else { 140.0 }); let down = self.is_down(&id);
-        self.pen.fill(r, 8.0, if down { self.p.press } else { self.p.hover.fade(k) }); if !icon.is_empty() { self.pen.icon(icon, r, size, c.fade(if e.off { 0.32 } else { 1.0 })) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
+        let id = e.id.clone(); let k = self.glide(&format!("h:{id}"), if self.is_hot(&id) && !e.off { 1.0 } else { 0.0 }, if self.is_hot(&id) { 130.0 } else { 240.0 }); let d = self.glide(&format!("d:{id}"), if self.is_down(&id) { 1.0 } else { 0.0 }, if self.is_down(&id) { 60.0 } else { 240.0 });
+        self.pen.fill(r, 8.0, self.p.hover.fade(k).mix(self.p.press, d)); if !icon.is_empty() { self.pen.icon(icon, r, size, c.fade(if e.off { 0.32 } else { 1.0 })) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
     }
     /// A plain button with words. Returns its width, which depends on them.
     /// A filled circle with an icon in it.
     pub fn round_button(&mut self, r: Rect, icon: &'static str, size: f32, back: Color, c: Color, e: El) {
-        let id = e.id.clone(); let k = r.w / 2.0; self.pen.fill(r, k, back); if self.is_hot(&id) { self.pen.fill(r, k, c.fade(if self.is_down(&id) { 0.2 } else { 0.1 })) } self.ring(&id, r, k); self.pen.icon(icon, r, size, c); self.add(El { rect: r, focusable: true, ..e })
+        let id = e.id.clone(); let k = r.w / 2.0; self.pen.fill(r, k, back); let v = self.lit(&id, true); if v > 0.0 { self.pen.fill(r, k, c.fade(0.1 * v)) } if self.is_down(&id) { self.pen.fill(r, k, c.fade(0.1)) } self.ring(&id, r, k); self.pen.icon(icon, r, size, c); self.add(El { rect: r, focusable: true, ..e })
     }
     pub fn text_button(&mut self, x: f32, y: f32, h: f32, main: bool, e: El) -> f32 { let w = button_width(&e.name, main); self.wide_button(Rect::new(x, y, w, h), main, false, e); w }
     pub fn wide_button(&mut self, r: Rect, main: bool, left: bool, e: El) {
-        let id = e.id.clone(); let hot = self.is_hot(&id) && !e.off; let k = if e.off { 0.45 } else { 1.0 }; let f = if main { font(12.5).bold() } else { font(12.5) }; self.pen.fill(r, 8.0, if main { self.p.accent } else { self.p.hover }.fade(k)); if hot { self.pen.fill(r, 8.0, self.p.hover) } if self.is_down(&id) { self.pen.fill(r, 8.0, self.p.hover) }
+        let id = e.id.clone(); let hot = self.lit(&id, !e.off); let k = if e.off { 0.45 } else { 1.0 }; let f = if main { font(12.5).bold() } else { font(12.5) }; self.pen.fill(r, 8.0, if main { self.p.accent } else { self.p.hover }.fade(k)); if hot > 0.0 { self.pen.fill(r, 8.0, self.p.hover.fade(hot)) } if self.is_down(&id) { self.pen.fill(r, 8.0, self.p.hover) }
         let c = if main { self.p.on_accent } else { self.p.text }.fade(k); if left { self.line(&e.name, Rect::new(r.x + 13.0, r.y, r.w - 26.0, r.h), f, c); } else { self.line_mid(&e.name, r, f, c) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
     }
+    /// How lit a control is because of the pointer: quick to come, slower to go.
+    pub fn lit(&mut self, id: &str, on: bool) -> f32 { let hot = on && self.is_hot(id); self.glide(&format!("h:{id}"), if hot { 1.0 } else { 0.0 }, if hot { 110.0 } else { 220.0 }) }
     /// The background of a row in a list or menu.
-    pub fn row(&mut self, r: Rect, lit: bool, e: El) { let id = e.id.clone(); if lit { self.pen.fill(r, 8.0, self.p.press) } else if self.is_hot(&id) && !e.off { self.pen.fill(r, 8.0, self.p.hover) } self.ring(&id, r, 8.0); self.add(El { rect: r, ..e }) }
+    pub fn row(&mut self, r: Rect, lit: bool, e: El) { let id = e.id.clone(); if lit { self.pen.fill(r, 8.0, self.p.press) } else { let k = self.lit(&id, !e.off); if k > 0.0 { self.pen.fill(r, 8.0, self.p.hover.fade(k)) } } self.ring(&id, r, 8.0); self.add(El { rect: r, ..e }) }
 }
 pub fn button_width(s: &str, main: bool) -> f32 { measure(s, if main { font(12.5).bold() } else { font(12.5) }).0 + 27.0 }
 /// A control that does something when clicked.

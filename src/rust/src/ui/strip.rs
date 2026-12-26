@@ -30,29 +30,30 @@ impl Strip {
         let mut x = 0.0; let spots: Vec<(f32, f32)> = tabs.iter().map(|t| { let tw = if t.pinned.get() { PINNED } else { width }; let s = (x, tw); x += tw + GAP; s }).collect(); let content = (x - GAP).max(0.0); let mut scroll = self.scroll.get();
         if let Some(i) = self.reveal.take().and_then(|id| tabs.iter().position(|t| t.id == id)) { let (sx, sw) = spots[i]; if sx < scroll { scroll = sx } else if sx + sw > scroll + r.w { scroll = sx + sw - r.w } } scroll = scroll.clamp(0.0, (content - r.w).max(0.0)); self.scroll.set(scroll);
         let end = r.x + content.min(r.w); let active = w.active().map(|t| t.id); ui.add(El { id: "strip".into(), rect: r, role: Role::Tabs, name: "Tabs".into(), ..Default::default() });
-        ui.forget(|k| k.strip_prefix("tx").or_else(|| k.strip_prefix("tw")).is_none_or(|id| tabs.iter().any(|t| id == t.id.to_string())));
+        ui.forget(|k| k.strip_prefix("tx").or_else(|| k.strip_prefix("tw")).or_else(|| k.strip_prefix("th")).or_else(|| k.strip_prefix("tf")).is_none_or(|id| tabs.iter().any(|t| id == t.id.to_string())));
         let drag = self.drag.borrow().as_ref().filter(|d| d.moved).map(|d| (d.id, d.x)); let mut places = vec![];
-        // a new tab is simply there, at full size, and so is a resized window; only closing and dragging move things
-        let now = (tabs.len(), r.w); let was = self.before.replace(now); let still = now.0 > was.0 || now.1 != was.1;
+        // a new tab grows into place with the + button at its edge; a resized window, or many tabs at once, is simply there
+        let now = (tabs.len(), r.w); let was = self.before.replace(now); let still = now.1 != was.1 || was.0 == 0 || now.0 > was.0 + 1; const MS: f32 = 300.0;
         for (t, (sx, sw)) in tabs.iter().zip(&spots) {
-            let to = r.x + sx - scroll; let wide = format!("tw{}", t.id); let tw = if still { ui.jump(&wide, *sw); *sw } else { ui.glide_from(&wide, *sw, *sw, 140.0) }; let key = format!("tx{}", t.id);
-            let tx = match drag { Some((id, dx)) if id == t.id => { ui.jump(&key, dx); dx } _ if still => { ui.jump(&key, to); to } _ => ui.glide_from(&key, to, to, 140.0) }; places.push((t, Rect::new(tx, r.y, tw, r.h)));
+            let to = r.x + sx - scroll; let wide = format!("tw{}", t.id); let tw = if still { ui.jump(&wide, *sw); *sw } else { ui.glide_from(&wide, 24f32.min(*sw), *sw, MS) }; let key = format!("tx{}", t.id);
+            let tx = match drag { Some((id, dx)) if id == t.id => { ui.jump(&key, dx); dx } _ if still => { ui.jump(&key, to); to } _ => ui.glide_from(&key, to, to, MS) }; places.push((t, Rect::new(tx, r.y, tw, r.h)));
         }
         let crowded = content > r.w + 0.5; if crowded { ui.clip(Rect::new(r.x - 8.0, r.y, r.w + 16.0, r.h)) }
         // the one in front is drawn last, over its neighbours
-        places.sort_by_key(|(t, _)| (Some(t.id) == active) as u8 + 2 * (drag.is_some_and(|d| d.0 == t.id)) as u8); let from = ui.count(); for (t, b) in places { self.tab(ui, w, t, b, Some(t.id) == active) }
+        let edge: f32 = if drag.is_some() { 0.0 } else { places.last().map_or(0.0, |x| x.1.right()) };
+        places.sort_by_key(|(t, _)| (Some(t.id) == active) as u8 + 2 * (drag.is_some_and(|d| d.0 == t.id)) as u8); let from = ui.count(); for (t, b) in places { let full = if t.pinned.get() { PINNED } else { width }; self.tab(ui, w, t, b, Some(t.id) == active, b.w / full) }
         ui.sort_from(from, |id| { let n = id.trim_start_matches(char::is_alphabetic); tabs.iter().position(|t| t.id.to_string() == n) }); // but listed left to right, for screen readers
         if crowded { ui.unclip() }
-        if still { ui.jump("plus", end); end } else { ui.glide_from("plus", end, end, 140.0) } // the + button keeps to the last tab
+        if still { ui.jump("plus", end); end } else { ui.glide_from("plus", end, end, MS).max(edge.min(end)) } // the + button keeps to the last tab
     }
 
-    fn tab(&self, ui: &mut Ui, w: &Rc<Window>, t: &Rc<Tab>, r: Rect, on: bool) {
+    fn tab(&self, ui: &mut Ui, w: &Rc<Window>, t: &Rc<Tab>, r: Rect, on: bool, grown: f32) {
         let attached = settings::cur().tab_style == "attached"; let (id, close, sound) = (format!("tab{}", t.id), format!("close{}", t.id), format!("sound{}", t.id)); let hot = ui.is_hot(&id) || ui.is_hot(&close) || ui.is_hot(&sound); let pinned = t.pinned.get(); let state = t.state.get(); let loading = t.loading.get();
-        let asleep = state == State::Suspended && !loading && !on; let p = ui.p; let lift = ui.glide(&format!("th{}", t.id), if hot && !on { 1.0 } else { 0.0 }, 90.0); let title = t.display_title();
+        let asleep = state == State::Suspended && !loading && !on; let p = ui.p; let lift = ui.glide(&format!("th{}", t.id), if hot && !on { 1.0 } else { 0.0 }, if hot { 130.0 } else { 260.0 }); let title = t.display_title();
         if on && attached { let (l, t, e, b) = (r.x, r.y + 6.0, r.right(), r.bottom()); if r.w > 24.0 { ui.pen.path(&format!("M {} {b} A 8 8 0 0 0 {l} {} V {} A 10 10 0 0 1 {} {t} H {} A 10 10 0 0 1 {e} {} V {} A 8 8 0 0 0 {} {b} Z", l - 8.0, b - 8.0, t + 10.0, l + 10.0, e - 10.0, t + 10.0, b - 8.0, e + 8.0), p.surface, 0.0) } }
-        else { let plate = Rect::new(r.x, r.y + 5.0, r.w, r.h - 10.0); if on { ui.pen.shadow(plate, 10.0); ui.pen.fill(plate, 10.0, p.surface) } else { ui.pen.fill(plate, 10.0, p.hover.fade(0.5 + 0.5 * lift)) } }
+        else { let plate = Rect::new(r.x, r.y + 5.0, r.w, r.h - 10.0); let k = ui.glide(&format!("tf{}", t.id), if on { 1.0 } else { 0.0 }, 240.0); if k < 1.0 { ui.pen.fill(plate, 10.0, p.hover.fade((0.5 + 0.5 * lift) * (1.0 - k))) } if k > 0.6 { ui.pen.shadow(plate, 10.0) } if k > 0.0 { ui.pen.fill(plate, 10.0, p.surface.fade(k)) } }
         self.tab_element(ui, w, t, r, on, &id, &title);
-        let y = r.y + if attached { 3.0 } else { 0.0 }; let mid = |x: f32, w: f32| Rect::new(x, y, w, r.h); let ix = r.x + if pinned { 13.0 } else { 11.0 }; if r.w < 30.0 { return } let ir = mid(ix, 16.0).center(16.0, 16.0);
+        let y = r.y + if attached { 3.0 } else { 0.0 }; let mid = |x: f32, w: f32| Rect::new(x, y, w, r.h); let ix = r.x + if pinned { 13.0 } else { 11.0 }; if r.w < 30.0 || grown < 0.4 { return } let ir = mid(ix, 16.0).center(16.0, 16.0);
         if loading { let a = t.last_active.get().elapsed().as_secs_f32() * 7.85; let (s, c) = a.sin_cos(); let (cx, cy, k) = (ir.x + 8.0, ir.y + 8.0, 6.5); if ui.can_move() { ui.again() } ui.pen.path(&format!("M {:.2} {:.2} A {k} {k} 0 0 1 {:.2} {:.2}", cx + s * k, cy - c * k, cx + c * k, cy + s * k), p.accent, 2.0) }
         else if let Some(i) = &*t.icon.borrow() { ui.site_icon(i, ir, if asleep { 0.5 } else { 1.0 }) }
         else { ui.pen.icon(own_icon(t), ir, 15.0, p.text2) }

@@ -1,7 +1,7 @@
 //! One tab: its page, its place in history, and putting it to sleep without losing anything.
 use super::com::{get, h, text, yes};
 use super::{bridge, env, measure, menu, pages};
-use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::log, session::{self, NavEntry, SavedTab}, settings, zoom};
+use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::{log, mark}, session::{self, NavEntry, SavedTab}, settings, zoom};
 use crate::exec::{self, later, post, spawn, within};
 use crate::ui::{dialogs, theme, window::Window};
 use serde_json::{Value, json};
@@ -118,8 +118,9 @@ impl Tab {
         *self.controller.borrow_mut() = Some(c.clone()); *self.core.borrow_mut() = Some(v.clone()); self.state.set(State::Live);
         if let Err(e) = self.attach(&c, &v) { log(format!("Setting up a tab: {e}")); self.drop_view(); self.state.set(State::Suspended); return Err(e.message()) }
         let _ = unsafe { c.SetIsVisible(false) }; w.place_web_view(self); if self.is_active() { self.show() }
-        let me = self.clone(); let ready = async move { me.watch_typing().await }; // the typing watch has to be in place before the first page is
-        within(1500, ready).await;
+        let me = self.clone(); let ready = async move { me.watch_typing().await };
+        // the typing watch has to be in place before a website is; our own pages get it once they've loaded
+        if self.is_internal() { spawn(ready) } else { within(1500, ready).await; } mark("typing watch in place");
         if navigate && !self.closed.get() && self.awake() { let url = self.address(); if !url.is_empty() { self.internal_ok.set(true); if let Err(e) = unsafe { v.Navigate(&h(&url)) } { self.loading.set(false); log(format!("Going to a page: {e}")) } } }
         self.notify(); Ok(self.core())
     }
@@ -225,7 +226,7 @@ impl Tab {
     /// Up, down, or back to the usual size.
     pub fn zoom(&self, up: Option<bool>) { let u = self.address(); zoom::save(&u, self.private, up.map_or_else(zoom::usual, |up| zoom::next(zoom::of(&u, self.private), up))) }
     fn on_content(&self, error: bool) {
-        self.fit_zoom();
+        mark("page began"); self.fit_zoom();
         // pages that set no background expect white
         let bg = if self.is_internal() { theme::page_background(self.private) } else { (255, 255, 255) };
         if let Some(c) = self.controller().and_then(|c| c.cast::<ICoreWebView2Controller2>().ok()) { let _ = unsafe { c.SetDefaultBackgroundColor(env::colour(bg)) }; }
@@ -233,7 +234,7 @@ impl Tab {
         if self.reset_after_commit.replace(false) { let me = self.rc(); spawn(async move { let _ = me.cdp("Page.resetNavigationHistory", json!({})).await; me.read_nav().await; me.notify() }) }
     }
     fn on_completed(&self, ok: bool, status: COREWEBVIEW2_WEB_ERROR_STATUS) {
-        self.loading.set(false); let g = self.guessed.take();
+        mark("page finished"); self.loading.set(false); let g = self.guessed.take();
         if !ok && let Some(rest) = g.as_deref().and_then(|g| g.strip_prefix("https://")) && [COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE].contains(&status) {
             if let Some(c) = self.core() { let _ = unsafe { c.Navigate(&h(&format!("http://{rest}"))) }; } return // typed without a scheme, and the site has no https
         }
@@ -382,7 +383,13 @@ impl Tab {
             let Ok(v) = me.eval(accounts::LOOK.into(), 3000).await else { continue };
             if v["out"] == true { return accounts::clear() }
             let Some(email) = v["email"].as_str() else { continue }; let at = accounts::picture_url(v["picture"].as_str().unwrap_or("")).filter(|u| !accounts::has_picture(email, u));
-            let pic = match at { Some(u) => me.fetch_icon(&u).await.map(|b| (b, u)), None => None }; return accounts::seen(email, v["name"].as_str().unwrap_or(""), pic)
+            let pic = match at { Some(u) => me.fetch_icon(&u).await.map(|b| (b, u)), None => None }; accounts::seen(email, v["name"].as_str().unwrap_or(""), pic);
+            // no answer, or an empty one, leaves the list as it is
+            let Ok(v) = me.eval(accounts::EVERYONE.into(), 6000).await else { return }; let mut l = vec![];
+            for a in v.as_array().into_iter().flatten() {
+                let g = |k: &str| a[k].as_str().unwrap_or("").to_string(); let at = accounts::picture_url(&g("picture")).filter(|u| !accounts::has_picture(&g("email"), u)); let pic = match at { Some(u) => me.fetch_icon(&u).await.map(|b| (b, u)), None => None }; l.push((g("email"), g("name"), pic))
+            }
+            if !me.closed.get() && accounts::shows_account(&me.source()) { accounts::also(l) } return
         } })
     }
     async fn read_icon(self: &Rc<Self>) {

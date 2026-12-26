@@ -23,7 +23,10 @@ export interface Settings {
   startup: string; homepage: string; searchEngine: string; customSearchUrl: string; suggestions: boolean; suspendEnabled: boolean; suspendMinutes: number; freezeEnabled: boolean; memoryMode: string; suspendPinned: boolean; neverSuspend: string[];
   tracking: string; savePasswords: boolean; autofill: boolean; blockPopups: boolean; shield: boolean; shieldOff: string[]; downloadPath: string; askDownload: boolean; aiProvider: string; aiBaseUrl: string; aiModel: string; aiButton: boolean;
 }
-export interface Init { settings: Settings; dark: boolean; engine: string; version: string; runtime: string; isPrivate: boolean }
+export interface Init { settings: Settings; engine: string; version: string; runtime: string; isPrivate: boolean }
+
+/** What the page needs to begin with. Starzline writes it into the page. */
+export const init = async (): Promise<Init> => { const e = document.getElementById("init"); return e ? JSON.parse(e.textContent!) as Init : call<Init>("init"); };
 
 type Child = Node | string | null | undefined | false;
 type Props = { class?: string; title?: string; on?: Record<string, (e: any) => void>; style?: Partial<CSSStyleDeclaration>; [k: string]: unknown };
@@ -115,8 +118,8 @@ export function link(url: string, cls: string, ...kids: Child[]) {
   return h("a", { class: cls, href: url, on: { click: (e: MouseEvent) => { e.preventDefault(); void go(url, newTab(e)); }, auxclick: (e: MouseEvent) => { if (e.button === 1) { e.preventDefault(); void go(url, true); } } } }, ...kids);
 }
 export async function retheme() {
-  const t = await call<{ dark: boolean; accent: string; onAccent: string; accentText: string }>("theme"), r = document.documentElement;
-  r.dataset.theme = t.dark ? "dark" : "light"; r.style.setProperty("--accent", t.accent); r.style.setProperty("--on-accent", t.onAccent); r.style.setProperty("--accent-text", t.accentText);
+  const t = await call<{ look: string; accent: string; onAccent: string; accentText: string }>("theme"), r = document.documentElement;
+  r.dataset.theme = t.look; r.style.setProperty("--accent", t.accent); r.style.setProperty("--on-accent", t.onAccent); r.style.setProperty("--accent-text", t.accentText);
 }
 export const page = (title: string, tools: Child[], ...kids: Child[]) => h("main", { class: "page" }, h("header", { class: "head" }, h("h1", null, title), h("div", { class: "row" }, ...tools)), ...kids);
 export const empty = (title: string, text: string) => h("div", { class: "empty" }, h("strong", null, title), h("p", null, text));

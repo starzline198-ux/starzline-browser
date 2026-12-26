@@ -33,12 +33,17 @@ pub async fn sync(p: ICoreWebView2Profile) {
     }
     BUSY.set(false);
 }
+/// What the installed copy was made from: the rules file, and the sites Shield is off for.
+fn stamp() -> Res<String> {
+    let m = std::fs::metadata(source().join("rules.json")).map_err(say)?; let when = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos()); Ok(format!("{}|{when}|{}", m.len(), settings::cur().shield_off.join(",")))
+}
+/// Whether the rules were put in on an earlier run and nothing has changed since, so the engine has them from the start and a first page needn't wait.
+pub fn in_place() -> bool { !settings::cur().shield || stamp().is_ok_and(|s| std::fs::read_to_string(paths::file("Shield").join("stamp.txt")).is_ok_and(|f| f == s)) }
 async fn once(p: &ICoreWebView2Profile) -> Res<bool> {
     let old: Vec<_> = extensions(p).await.map_err(say)?.into_iter().filter(|x| text(|t| unsafe { x.Name(t) }) == NAME).collect();
     let (on, off) = { let s = settings::cur(); (s.shield, s.shield_off.clone()) };
-    if !on { for x in &old { remove(x).await.map_err(say)? } return Ok(false) }
-    let m = std::fs::metadata(source().join("rules.json")).map_err(say)?; let when = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-    let dir = paths::file("Shield"); let file = dir.join("stamp.txt"); let stamp = format!("{}|{when}|{}", m.len(), off.join(","));
+    if !on { for x in &old { remove(x).await.map_err(say)? } let _ = std::fs::remove_file(paths::file("Shield").join("stamp.txt")); return Ok(false) }
+    let dir = paths::file("Shield"); let file = dir.join("stamp.txt"); let stamp = stamp()?;
     if let [x] = &old[..] && yes(|b| unsafe { x.IsEnabled(b) }) && std::fs::read_to_string(&file).is_ok_and(|s| s == stamp) { return Ok(true) }
     for x in &old { remove(x).await.map_err(say)? }
     let to = dir.clone(); crate::exec::background(move || build(&to, &off)).await.ok_or("couldn't start")??;

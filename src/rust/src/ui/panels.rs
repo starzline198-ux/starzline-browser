@@ -131,11 +131,13 @@ impl Window {
         let Some(p) = self.panel("Google accounts", Place::Right, move |ui, w| {
             let wide = 330.0; let p = ui.p; let all = accounts::all(); let go = |url: String| { let w = w.clone(); move || { popup::close_all(); w.open_tab(Some(&url), true, None); } };
             ui.line("Google accounts", Rect::new(16.0, 14.0, 260.0, 20.0), font(14.0).bold(), p.text); ui.note("Google accounts", Rect::new(16.0, 14.0, 260.0, 20.0)); let mut y = 42.0;
+            // a long list sits closer together, so all of it fits on a laptop screen
+            let (high, face) = if all.len() > 4 { (44.0, 28.0) } else { (54.0, 34.0) }; let mid = high / 2.0;
             for a in &all {
-                let r = Rect::new(8.0, y, wide - 16.0, 54.0); y += 56.0; let title = if a.name.is_empty() { &a.email } else { &a.name };
+                let r = Rect::new(8.0, y, wide - 16.0, high); y += high + 2.0; let title = if a.name.is_empty() { &a.email } else { &a.name };
                 ui.row(Rect { w: r.w - 38.0, ..r }, false, El { tip: format!("Open Google as {}", a.email), hand: true, focusable: true, ..act(format!("as{}", a.email), format!("{title}, {}", a.email), go(accounts::address("https://www.google.com/", &a.email))) });
-                ui.avatar(a, Rect::new(r.x + 8.0, r.y + 10.0, 34.0, 34.0)); let t = Rect::new(r.x + 54.0, r.y + 8.0, r.w - 98.0, 20.0); ui.line(title, t, font(13.0), p.text); if !a.name.is_empty() { ui.line(&a.email, Rect { y: r.y + 27.0, h: 18.0, ..t }, font(12.0), p.text2); }
-                ui.icon_button(Rect::new(r.right() - 34.0, r.y + 11.0, 32.0, 32.0), "mail", 16.0, p.text, El { tip: "Open Gmail".into(), ..act(format!("mail{}", a.email), format!("Open Gmail as {}", a.email), go(accounts::address("https://mail.google.com/mail/", &a.email))) });
+                ui.avatar(a, Rect::new(r.x + 25.0 - face / 2.0, r.y + mid - face / 2.0, face, face)); let t = Rect::new(r.x + 54.0, r.y + mid - if a.name.is_empty() { 10.0 } else { 19.0 }, r.w - 98.0, 20.0); ui.line(title, t, font(13.0), p.text); if !a.name.is_empty() { ui.line(&a.email, Rect { y: r.y + mid, h: 18.0, ..t }, font(12.0), p.text2); }
+                ui.icon_button(Rect::new(r.right() - 34.0, r.y + mid - 16.0, 32.0, 32.0), "mail", 16.0, p.text, El { tip: "Open Gmail".into(), ..act(format!("mail{}", a.email), format!("Open Gmail as {}", a.email), go(accounts::address("https://mail.google.com/mail/", &a.email))) });
             }
             if all.is_empty() {
                 y += ui.para(if signed.get() { "You're signed in to Google. Open Google once and your account will show up here." } else { "Sign in once, and Gmail, YouTube and the rest of Google will know you. Your accounts will be listed here." }, 16.0, y, wide - 32.0, font(12.5).line(19.0), p.text2) + 14.0;
@@ -147,7 +149,7 @@ impl Window {
                 }
                 y += 8.0;
             }
-            y += ui.para("This list stays on this PC. Bookmarks and passwords don't sync with Chrome.", 16.0, y, wide - 32.0, font(11.5).line(17.0), p.text2); ui.want(wide, y + 14.0)
+            if all.len() < 7 { y += ui.para("This list stays on this PC. Bookmarks and passwords don't sync with Chrome.", 16.0, y, wide - 32.0, font(11.5).line(17.0), p.text2) + 6.0 } ui.want(wide, y + 8.0)
         }) else { return }; p.show(); self.borrow_keys(Some(p.clone()));
         // signed out some other way: the list mustn't outlast the sign-in
         let Some(v) = self.active().and_then(|t| t.core()) else { return };

@@ -28,6 +28,12 @@ pub fn local_app_data() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBu
 pub fn roaming_app_data() -> PathBuf { std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default() }
 pub fn home() -> PathBuf { std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default() }
 
+/// For finding out what start-up spends its time on: with STARZLINE_TIMES set, writes down how long after the program began this was reached.
+pub fn mark(what: &str) {
+    thread_local! { static ON: bool = std::env::var_os("STARZLINE_TIMES").is_some(); } if !ON.with(|o| *o) { return }
+    use windows::Win32::{Foundation::FILETIME, System::{SystemInformation::GetSystemTimePreciseAsFileTime, Threading::{GetCurrentProcess, GetProcessTimes}}}; let mut t = [FILETIME::default(); 4]; let [a, b, c, d] = &mut t; let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    let gone = unsafe { let _ = GetProcessTimes(GetCurrentProcess(), a, b, c, d); n(GetSystemTimePreciseAsFileTime()).saturating_sub(n(*a)) / 10_000 }; log(format!("time {gone} ms: {what}"))
+}
 pub fn log(line: impl AsRef<str>) {
     // logging must never take the browser down
     let f = file("starzline.log");

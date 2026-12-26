@@ -16,33 +16,46 @@ pub enum Place { /** Under a control, lined up with its left edge. */ Left, /** 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind { Panel, Menu, /** Never takes clicks or closes by itself. */ Note, /** Belongs to a text box, which decides when it closes. */ List, Dialog }
 
-pub struct Popup { pub surface: Rc<Surface>, kind: Kind, place: Place, anchor: Cell<RECT>, /** The control that opened it: window and name. */ from: (isize, String), closed: RefCell<Option<Box<dyn FnOnce()>>>, pub keys: RefCell<Option<Rc<dyn Fn(u16) -> bool>>>, shown: Cell<bool>, pub holds: Cell<bool> }
+pub struct Popup { pub surface: Rc<Surface>, kind: Kind, place: Place, anchor: Cell<RECT>, /** The control that opened it: window and name. */ from: (isize, String), closed: RefCell<Option<Box<dyn FnOnce()>>>, pub keys: RefCell<Option<Rc<dyn Fn(u16) -> bool>>>, shown: Cell<bool>, pub holds: Cell<bool>, /** How far it still has to slide, in units. */ slide: Cell<f32> }
 
 thread_local! { static OPEN: RefCell<Vec<Rc<Popup>>> = const { RefCell::new(vec![]) }; static WATCH: Cell<bool> = const { Cell::new(false) }; static LAST: RefCell<Option<(isize, String, std::time::Instant)>> = const { RefCell::new(None) }; static TIP: RefCell<Option<Rc<Popup>>> = const { RefCell::new(None) }; static TOAST: RefCell<Option<(Rc<Popup>, Timer)>> = const { RefCell::new(None) }; }
 
 impl Popup {
     /// `width` is a first guess; the content says what it needs while drawing.
     pub fn open(owner: HWND, private: bool, kind: Kind, place: Place, anchor: RECT, from: (HWND, &str), draw: impl Fn(&mut Ui) + 'static) -> Option<Rc<Self>> {
-        let ex = WS_EX_TOOLWINDOW | if kind == Kind::Dialog { Default::default() } else { WS_EX_NOACTIVATE } | if kind == Kind::Note { WS_EX_TRANSPARENT | WS_EX_LAYERED } else { Default::default() };
+        let ex = WS_EX_TOOLWINDOW | if kind == Kind::Dialog { Default::default() } else { WS_EX_NOACTIVATE } | if kind == Kind::Note { WS_EX_TRANSPARENT } else { Default::default() } | if kind == Kind::List { Default::default() } else { WS_EX_LAYERED };
         let hook = move |h: HWND, m: u32, w: WPARAM, _l: LPARAM| match m {
             WM_MOUSEACTIVATE if kind != Kind::Dialog && !has_box(h) => Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_ACTIVATE if w.0 & 0xFFFF == 0 && kind == Kind::Panel => { exec::post(move || { let to = unsafe { GetForegroundWindow() }; if to != h && OPEN.with(|o| !o.borrow().iter().any(|p| p.surface.hwnd() == to)) { close_from(h) } }); None }
             _ => None,
         };
         let s = Surface::new(Some(owner), "", WS_POPUP | WS_CLIPCHILDREN, ex, (anchor.left, anchor.bottom, 10, 10), private, Some(Box::new(hook)), draw)?; s.raised.set(true); let h = s.hwnd(); let p = theme::palette(private);
-        unsafe { let round = 2i32; let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), 4); let line = p.line.colorref(); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const line).cast(), 4); if kind == Kind::Note { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); } }
-        let p = Rc::new(Self { surface: s.clone(), kind, place, anchor: Cell::new(anchor), from: (from.0.0 as isize, from.1.into()), closed: Default::default(), keys: Default::default(), shown: Cell::new(false), holds: Cell::new(false) });
+        unsafe { let round = 2i32; let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const round).cast(), 4); let line = p.line.colorref(); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const line).cast(), 4); if kind != Kind::List { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); } }
+        let p = Rc::new(Self { surface: s.clone(), kind, place, anchor: Cell::new(anchor), from: (from.0.0 as isize, from.1.into()), closed: Default::default(), keys: Default::default(), shown: Cell::new(false), holds: Cell::new(false), slide: Cell::new(0.0) });
         let me = Rc::downgrade(&p); *s.changed.borrow_mut() = Some(Rc::new(move |_, _| if let Some(p) = me.upgrade() { p.fit() }));
         if kind != Kind::Note { OPEN.with(|o| o.borrow_mut().push(p.clone())); watch() } Some(p)
     }
     /// Draws once to learn the size, then shows it.
-    pub fn show(self: &Rc<Self>) { let k = self.surface.scale(); let _ = unsafe { SetWindowPos(self.surface.hwnd(), None, 0, 0, (400.0 * k) as i32, (300.0 * k) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW) }; self.surface.render(); self.fit(); let _ = unsafe { ShowWindow(self.surface.hwnd(), if self.kind == Kind::Dialog { SW_SHOW } else { SW_SHOWNOACTIVATE }) }; self.shown.set(true) }
-    fn fit(&self) {
-        if !self.surface.alive() { return } let Some((w, h)) = self.surface.wanted() else { return }; let k = self.surface.scale(); let (w, h) = ((w * k).ceil() as i32, (h * k).ceil() as i32); let a = self.anchor.get(); let g = |v: f32| (v * k).round() as i32;
+    pub fn show(self: &Rc<Self>) { let k = self.surface.scale(); let _ = unsafe { SetWindowPos(self.surface.hwnd(), None, 0, 0, (400.0 * k) as i32, (300.0 * k) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW) }; self.surface.render(); self.come_in(); self.fit(); let _ = unsafe { ShowWindow(self.surface.hwnd(), if self.kind == Kind::Dialog { SW_SHOW } else { SW_SHOWNOACTIVATE }) }; self.shown.set(true) }
+    fn solid(&self, k: f32) { let _ = unsafe { SetLayeredWindowAttributes(self.surface.hwnd(), COLORREF(0), (k.clamp(0.0, 1.0) * 255.0) as u8, LWA_ALPHA) }; }
+    /// Fades and slides into place. The address bar's list doesn't, because it opens while someone is typing.
+    fn come_in(self: &Rc<Self>) {
+        if self.kind == Kind::List || !super::surface::motion() { return } let (far, ms) = match (self.kind, self.place) { (Kind::Note, Place::Left) => (0.0, 110.0), (_, Place::Bottom | Place::Middle) => (12.0, 220.0), (_, Place::Side) => (0.0, 110.0), _ => (-8.0, 170.0) };
+        self.slide.set(far); self.solid(0.0); let (me, start) = (Rc::downgrade(self), std::time::Instant::now()); *self.surface.tick.borrow_mut() = Some(Rc::new(move || {
+            let Some(p) = me.upgrade().filter(|p| p.is_open()) else { return false }; let t = (start.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0); p.solid(t * 1.7); if far != 0.0 { p.slide.set(far * (1.0 - t).powi(4)); p.settle(); } t < 1.0
+        })); self.surface.next_frame()
+    }
+    /// Fades away, then closes.
+    fn go_out(self: &Rc<Self>) {
+        if !super::surface::motion() { return self.close() } let (me, start) = (self.clone(), std::time::Instant::now()); *self.surface.tick.borrow_mut() = Some(Rc::new(move || { if !me.is_open() { return false } let t = start.elapsed().as_secs_f32() / 0.16; me.solid(1.0 - t); if t >= 1.0 { let p = me.clone(); exec::post(move || p.close()) } t < 1.0 })); self.surface.next_frame()
+    }
+    fn fit(&self) { if self.settle() { self.surface.redraw() } }
+    fn settle(&self) -> bool {
+        if !self.surface.alive() { return false } let Some((w, h)) = self.surface.wanted() else { return false }; let k = self.surface.scale(); let (w, h) = ((w * k).ceil() as i32, (h * k).ceil() as i32); let a = self.anchor.get(); let g = |v: f32| (v * k).round() as i32;
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; let _ = unsafe { GetMonitorInfoW(MonitorFromRect(&a, MONITOR_DEFAULTTONEAREST), &mut i) }; let m = i.rcWork; let h = h.min(m.bottom - m.top - g(16.0));
         let (mut x, mut y) = match self.place { Place::Left => (a.left, a.bottom + g(5.0)), Place::Right => (a.right - w, a.bottom + g(5.0)), Place::Side => (if a.right + w > m.right { a.left - w + g(4.0) } else { a.right - g(4.0) }, a.top - g(5.0)), Place::Bottom => ((a.left + a.right - w) / 2, a.bottom - h - g(24.0)), Place::Middle => ((a.left + a.right - w) / 2, (a.top + a.bottom - h) / 2) };
         if matches!(self.place, Place::Left | Place::Right) && y + h > m.bottom && a.top - h - g(5.0) >= m.top { y = a.top - h - g(5.0) } x = x.clamp(m.left, (m.right - w).max(m.left)); y = y.clamp(m.top, (m.bottom - h).max(m.top));
-        let _ = unsafe { SetWindowPos(self.surface.hwnd(), None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) }; self.surface.redraw();
+        let _ = unsafe { SetWindowPos(self.surface.hwnd(), None, x, y + g(self.slide.get()), w, h, SWP_NOZORDER | SWP_NOACTIVATE) }; true
     }
     pub fn on_closed(&self, f: impl FnOnce() + 'static) { *self.closed.borrow_mut() = Some(Box::new(f)) }
     pub fn is_open(&self) -> bool { self.surface.alive() }
@@ -100,5 +113,5 @@ pub fn hide_tip() { if let Some(t) = TIP.with(|x| x.borrow_mut().take()) { t.clo
 /// A short message at the bottom of the page that goes away by itself.
 pub fn toast(owner: HWND, private: bool, over: RECT, text: &str) {
     if let Some((p, t)) = TOAST.with(|x| x.borrow_mut().take()) { t.cancel(); p.close() }
-    if let Some(p) = note(owner, private, Place::Bottom, over, text.into(), Role::Text, 420.0) { super::uia::announce(&p.surface, text); let t = exec::after(3200, || if let Some((p, _)) = TOAST.with(|x| x.borrow_mut().take()) { p.close() }); TOAST.with(|x| *x.borrow_mut() = Some((p, t))) }
+    if let Some(p) = note(owner, private, Place::Bottom, over, text.into(), Role::Text, 420.0) { super::uia::announce(&p.surface, text); let t = exec::after(3200, || if let Some((p, _)) = TOAST.with(|x| x.borrow_mut().take()) { p.go_out() }); TOAST.with(|x| *x.borrow_mut() = Some((p, t))) }
 }

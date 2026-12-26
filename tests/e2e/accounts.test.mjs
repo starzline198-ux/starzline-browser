@@ -1,10 +1,10 @@
 import { test, before, after } from "node:test"; import assert from "node:assert/strict"; import { readFileSync, existsSync } from "node:fs"; import { join } from "node:path"; import { Browser, site, until, sleep } from "./harness.mjs";
 // Google's page is a stand-in served in its place: no real account is involved, and nothing is sent to Google.
-let b, s, p, who = null; const has = name => b.ui("has", { name }), file = () => existsSync(join(b.dir, "accounts.json")) ? readFileSync(join(b.dir, "accounts.json"), "utf8") : "";
+let b, s, p, who = null, everyone = []; const has = name => b.ui("has", { name }), file = () => existsSync(join(b.dir, "accounts.json")) ? readFileSync(join(b.dir, "accounts.json"), "utf8") : "";
 const google = () => `<!doctype html><title>Google</title><a href="https://example.com/" aria-label="Google Account: Mallory (mallory@example.com)">not the real one</a>` + (who ? `<a href="https://accounts.google.com/SignOutOptions?hl=en" aria-label="Google Account: ${who[0]}  \n(${who[1]})"><img src=""></a>` : `<a href="https://accounts.google.com/ServiceLogin?hl=en">Sign in</a>`);
 const cookie = on => p.evaluate(on => { document.cookie = "SID=stand-in; domain=.google.com; path=/; secure" + (on ? "" : "; max-age=0"); }, on);
 const visit = async () => { await p.goto("https://www.google.com/"); await cookie(!!who); if (who) await until(() => file().startsWith(`[{"email":"${who[1]}"`), who[1] + " noticed"); };
-before(async () => { s = await site(); b = await new Browser().start([s.url("/one")]); p = await b.page("/one"); await p.context().route("https://www.google.com/**", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: google() })); });
+before(async () => { s = await site(); b = await new Browser().start([s.url("/one")]); p = await b.page("/one"); await p.context().route("https://www.google.com/**", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: google() })); await p.context().route("https://accounts.google.com/ListAccounts**", r => r.fulfill({ contentType: "application/json; charset=utf-8", headers: { "access-control-allow-origin": "https://www.google.com", "access-control-allow-credentials": "true" }, body: JSON.stringify(["gaia.l.a.r", everyone]) })); });
 after(async () => { await b.stop().catch(() => {}); b.clean(); s.close(); });
 
 test("offers to sign in when nobody is", async () => { await b.click("Google accounts"); await until(() => has("Sign in to Google"), "sign in"); await b.ui("keys", { keys: "esc" }); await until(async () => !(await has("Sign in to Google")), "closed"); });
@@ -13,6 +13,12 @@ test("lists the accounts Google shows, the last one used first", async () => {
   await b.click("Google accounts"); await until(() => has("Open Gmail as kim@example.com"), "second account"); assert.ok(await has("Sam Green, sam@example.com")); await sleep(800); assert.ok(await has("Open Gmail as sam@example.com"), "still listed once the sign-in has been checked");
   await until(() => file().includes("kim@example.com"), "saved"); assert.deepEqual(JSON.parse(file()).map(a => a.email), ["kim@example.com", "sam@example.com"]); assert.equal(JSON.parse(file())[0].name, "Kim Åberg"); assert.ok(!file().includes("mallory"));
   await b.click("Sam Green, sam@example.com"); await until(() => b.pages().some(x => x.url() === "https://www.google.com/?authuser=sam%40example.com"), "opened as Sam");
+});
+test("everyone signed in to Google is listed, not only the ones used here", async () => {
+  const one = (name, email, valid = 1, out = 0) => ["gaia.l.a", 1, name, email, "", 1, 1, 0, null, valid, "1", null, null, null, out];
+  everyone = [one("Kim Åberg", "kim@example.com"), ...[1, 2, 3, 4, 5, 6, 7].map(i => one("Person " + i, `p${i}@example.com`)), one("Gone", "gone@example.com", 1, 1), one("Old", "old@example.com", 0), ["odd"], null]; who = ["Kim Åberg", "kim@example.com"]; await visit(); await until(() => file().includes("p7@example.com"), "the rest");
+  assert.deepEqual(JSON.parse(file()).map(a => a.email).slice(0, 3), ["kim@example.com", "sam@example.com", "p1@example.com"], "the ones used here stay first"); assert.equal(JSON.parse(file()).length, 9); assert.ok(!/gone@|old@/.test(file()));
+  await b.click("Google accounts"); await until(() => has("Open Gmail as p7@example.com"), "last one in the panel"); if (process.env.SHOTS) await b.shot(process.env.SHOTS + "/accounts.png"); await b.ui("keys", { keys: "esc" }); everyone = []; await visit(); await sleep(2500); assert.equal(JSON.parse(file()).length, 9, "an empty answer changes nothing");
 });
 test("other websites can't add an account", async () => { await p.goto(s.url("/two")); await p.evaluate(() => { document.body.innerHTML = '<a href="https://accounts.google.com/SignOutOptions" aria-label="Google Account: Eve (eve@example.com)">x</a>'; }); await sleep(2000); assert.ok(!file().includes("eve@")); });
 test("signing out empties the list", async () => { who = null; await visit(); await until(() => !file().includes("@"), "emptied"); assert.ok(!existsSync(join(b.dir, "accounts.json.bak")) || !readFileSync(join(b.dir, "accounts.json.bak"), "utf8").includes("@")); });

@@ -1,5 +1,6 @@
 //! The window and everything drawn in it.
 pub mod address;
+pub mod clock;
 pub mod dialogs;
 pub mod extpanel;
 pub mod gfx;

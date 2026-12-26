@@ -15,9 +15,12 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::core::Interface;
 
 /// A private window's pages may not see or change what's saved.
-const PRIVATE_OK: &[&str] = &["init", "go", "suggest", "open", "settings.get", "downloads", "downloads.do", "downloads.icon", "downloads.drag", "memory", "memory.do"];
+const PRIVATE_OK: &[&str] = &["init", "go", "suggest", "open", "settings.get", "downloads", "ready", "downloads.do", "downloads.icon", "downloads.drag", "memory", "memory.do"];
 /// Mistakes a person can put right start with this, and aren't worth logging.
 fn oops<T>(s: &str) -> Res<T> { Err(s.into()) }
+
+/// What every page starts with. It's written into the page itself, which saves asking for it.
+pub fn first_words(private: bool) -> Value { json!({"settings": if private { Value::Null } else { settings::to_json() }, "engine": settings::engine_name(), "version": app::VERSION, "runtime": env::runtime_version(), "isPrivate": private}) }
 
 pub fn handle(t: &Rc<Tab>, message: String) {
     let t = t.clone(); // answered after the page's own event has finished, because some answers open windows
@@ -40,9 +43,9 @@ fn show_in_front(w: &Rc<Window>, f: impl FnOnce(&Rc<Window>)) { f(w); w.show_in_
 async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
     let gone = || "That tab has been closed".to_string(); let w = t.window().ok_or_else(gone)?; let owner = Some(w.hwnd()); let profile = || t.core().ok_or_else(gone).and_then(|c| env::profile(&c).map_err(|e| e.message()));
     Ok(match name {
-        "init" => json!({"settings": if t.private { Value::Null } else { settings::to_json() }, "dark": t.private || theme::is_dark(), "engine": settings::engine_name(), "version": app::VERSION, "runtime": env::runtime_version(), "isPrivate": t.private}),
+        "init" => first_words(t.private),
         "settings.get" => if t.private { Value::Null } else { settings::to_json() }, "settings.set" => { settings::set(s(&a["key"]), a["value"].clone())?; settings::to_json() }
-        "theme" => { let [accent, on, words] = theme::accent_hex(false); json!({"dark": theme::is_dark(), "accent": accent, "onAccent": on, "accentText": words}) } "engines" => settings::ENGINES.iter().map(|e| json!({"id": e.0, "name": e.1})).collect(),
+        "theme" => { let [accent, on, words] = theme::accent_hex(false); json!({"look": theme::look(), "accent": accent, "onAccent": on, "accentText": words}) } "engines" => settings::ENGINES.iter().map(|e| json!({"id": e.0, "name": e.1})).collect(),
         "go" => { let r = omnibox::resolve(s(&a["text"]), false); if a["newTab"] == true { w.open_tab(Some(&r.url), true, Some(t)); } else { t.go(r, true) } Value::Null }
         "open" => { w.open_internal(s(&a["page"])); Value::Null } "run" => { let c = s(&a["command"]); if ["newPrivate", "assistant", "suspendOthers", "newTab"].contains(&c) { w.run(c) } Value::Null }
         "suggest" => {
@@ -63,7 +66,8 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "bookmarks.exportFile" => { let Some(f) = dialogs::save_file(owner, Path::new("Starzline bookmarks.html"), &[("Bookmark file", "*.html")]) else { return Ok(false.into()) }; std::fs::write(f, bookmarks::to_html()).map_err(|e| e.to_string())?; true.into() }
         // downloads
         "downloads" => downloads::all().iter().filter(|d| d.private == t.private).take(300).map(|d| json!({"id": d.id, "name": d.name(), "url": d.url, "state": d.state, "time": d.time, "canResume": d.can_resume, "there": d.state != "done" || std::path::Path::new(&d.path).exists(), "status": panels::download_status(d), "done": if d.total > 0 { d.received as f64 / d.total as f64 } else { 0.0 }, "site": host_of(&d.url)})).collect(),
-        "downloads.do" => { let id = s(&a["id"]); if downloads::find(id).is_some_and(|d| d.private == t.private) { downloads::act(id, s(&a["action"])) } Value::Null } "downloads.clear" => { downloads::clear_finished(); Value::Null }
+        "downloads.do" => { let id = s(&a["id"]); if downloads::find(id).is_some_and(|d| d.private == t.private) { downloads::act(id, s(&a["action"])) } Value::Null } "ready" => { crate::core::paths::mark("page drawn"); Value::Null }
+        "downloads.clear" => { downloads::clear_finished(); Value::Null }
         "downloads.icon" => { let Some(d) = downloads::find(s(&a["id"])).filter(|d| d.private == t.private) else { return Ok(Value::Null) }; fileicon::fetch(&d.path).await.map(|p| fileicon::data_url(&p)).into() }
         "downloads.drag" => { if let Some(d) = downloads::find(s(&a["id"])).filter(|d| d.private == t.private && d.state == "done") && let Some(h) = owner { exec::post(move || { shell::drag_file(h, &d.path); }) } Value::Null }
         "downloads.folder" => { if let Some(f) = dialogs::open_folder(owner, &downloads::folder(), "Save downloads in") { settings::set("downloadPath", f.to_string_lossy().into_owned().into())? } downloads::folder().to_string_lossy().into_owned().into() } "downloads.where" => downloads::folder().to_string_lossy().into_owned().into(),

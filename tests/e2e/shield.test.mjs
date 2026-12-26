@@ -1,2 +1,8 @@
-import { test } from "node:test"; import assert from "node:assert/strict"; import { Browser, site, until, sleep } from "./harness.mjs";
+import { test } from "node:test"; import { existsSync } from "node:fs"; import { join } from "node:path"; import assert from "node:assert/strict"; import { Browser, site, until, sleep } from "./harness.mjs";
 test("Shield blocks ads and trackers, lets the site's own files through, and Google's sign-in page opens", async () => { const s = await site(), b = await new Browser().start([s.url("/first")]); try { await b.page("/first"); await sleep(2500); b.open(s.url("/ads")); const p = await b.page("/ads"); await until(() => p.evaluate(() => Object.keys(r).length === 3), "requests"); assert.deepEqual(await p.evaluate(() => r), { ad: "blocked", tracker: "blocked", fine: "loaded" }); b.open("https://accounts.google.com/signin"); const g = await b.page("accounts.google.com"); await until(() => g.evaluate(() => !!document.querySelector("input[name=identifier]")), "sign-in form", 15000); assert.equal(b.log(), ""); } finally { await b.stop().catch(() => {}); b.clean(); s.close(); } });
+test("the first page after starting again is blocked too, without waiting for Shield to report", async () => {
+  const s = await site(); let b = await new Browser().start([s.url("/first")]); try {
+    await b.page("/first"); await until(() => existsSync(join(b.dir, "Shield", "stamp.txt")), "rules put in", 20000); await sleep(1500);
+    for (let i = 0; i < 3; i++) { await b.stop(); b = await new Browser(b.dir).start([s.url("/ads?" + i)]); const p = await b.page("/ads?" + i); await until(() => p.evaluate(() => Object.keys(r).length === 3), "requests"); assert.deepEqual(await p.evaluate(() => r), { ad: "blocked", tracker: "blocked", fine: "loaded" }, "start " + (i + 1)); }
+  } finally { await b.stop().catch(() => {}); b.clean(); s.close(); }
+});

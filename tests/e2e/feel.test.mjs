@@ -15,3 +15,13 @@ test("the Customise panel closes with one press of X after changing the wallpape
   assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll(".sheet button,.sheet .tap")].filter(e => getComputedStyle(e).cursor !== "pointer").map(e => e.outerHTML.slice(0, 80))), []); await p.click(".sheet [aria-label=Close]"); assert.equal(await sheets(), 0, "closed at once");
   await open(); await p.press("Escape").catch(() => p.keyboard?.press("Escape")); await until(async () => await sheets() === 0, "Escape"); await open(); await p.evaluate(() => document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))); assert.equal(await sheets(), 0, "a press outside closes it");
 });
+test("our pages start with their settings inside, and a website can't read them", async () => {
+  b.open("starzline://settings/"); const set = await b.page("starzline://settings"); assert.ok(await set.evaluate(() => !!document.getElementById("init")), "written into the page");
+  b.open(s.url("/evil?read")); const p = await b.page("/evil?read"); const got = await p.evaluate(async () => {
+    const o = []; for (const u of ["starzline://settings/", "starzline://newtab/"]) { for (const mode of ["cors", "no-cors"]) try { o.push(await (await fetch(u, { mode })).text()); } catch { } await new Promise(d => { const x = new XMLHttpRequest(); x.onloadend = () => { o.push(x.responseText); d(); }; try { x.open("GET", u); x.send(); } catch { d(); } }); await new Promise(d => { const f = document.createElement("iframe"); f.onload = () => { try { o.push(f.contentDocument.documentElement.outerHTML); } catch { } d(); }; f.src = u; document.body.append(f); setTimeout(d, 1500); }); }
+    const w = open("about:blank"); if (w) { try { o.push(await (await w.fetch("starzline://settings/")).text()); } catch { } w.close(); } return o.join("\n"); }); assert.ok(!/downloadPath|application\/json/.test(got), got.slice(0, 300));
+});
+test("typing on one of our own pages counts as unsent, even when it's the first page opened", async () => {
+  await b.stop(); b = await new Browser(b.dir).start(["starzline://settings/"]); const set = await b.page("starzline://settings"); const box = set.locator("input[type=text],input:not([type]),input[type=search]").first(); await box.click(); await set.keyboard.type("half a word"); b.open("starzline://memory/"); const m = await b.page("starzline://memory");
+  const all = async () => (await b.call(m, "memory")).tabs, t = await until(async () => (await all()).find(t => t.url.startsWith("starzline://settings") && t.state !== "suspended"), "listed"); await assert.doesNotReject(async () => assert.match(await b.call(m, "memory.do", { action: "suspend", id: t.id }), /haven't sent/));
+});

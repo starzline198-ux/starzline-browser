@@ -33,13 +33,13 @@ pub struct Window {
     pub tabs: RefCell<Vec<Rc<Tab>>>, active: RefCell<Option<Rc<Tab>>>, pub closed: RefCell<Vec<(SavedTab, usize)>>, orphans: RefCell<Vec<Rc<Tab>>>,
     pub strip: Strip, pub address: Address, pub downloads_panel: RefCell<Option<Rc<Popup>>>, notice: RefCell<Option<Notice>>,
     full_by_page: Cell<bool>, full_by_person: Cell<bool>, before: Cell<Option<(WINDOWPLACEMENT, i32)>>, pub web_focus: Cell<bool>, last_focus: Cell<HWND>, closing: Cell<bool>, sure: Cell<bool>, ready: Cell<bool>,
-    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>,
+    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>, orb_in: Cell<f32>,
 }
 
 impl Window {
     pub fn create(private: bool) -> Option<Rc<Self>> {
         let frame = theme::palette(private).frame;
-        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), surface: Default::default(), orb: Default::default(), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
+        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), surface: Default::default(), orb: Default::default(), orb_in: Cell::new(0.0), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
         let ((x, y, cx, cy), max) = place(private); let (a, b) = (w.me.clone(), w.me.clone());
         let hook = Box::new(move |h: HWND, m: u32, wp: WPARAM, lp: LPARAM| a.upgrade().and_then(|w| w.message(h, m, wp, lp)));
         let s = Surface::new(None, if private { "Starzline (Private)" } else { "Starzline" }, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, Default::default(), (x, y, cx, cy), private, Some(hook), move |ui| if let Some(w) = b.upgrade() { w.draw(ui) })?; let h = s.hwnd();
@@ -75,8 +75,12 @@ impl Window {
     /// Puts everything in its place after a change of size or of what's shown.
     pub fn layout(&self) {
         if self.surface.borrow().is_none() || self.minimized() { return } let s = self.surface(); s.extent.set(if self.notice.borrow().is_some() { None } else { Some(self.top()) });
-        if let Some(o) = &*self.orb.borrow() { let (w, h) = s.size(); let t = self.top(); let k = s.scale(); let px = |v: f32| (v * k).round() as i32; unsafe { let _ = SetWindowPos(o.hwnd(), None, px(w) - px(SIDE), px(t), px(SIDE), px(h) - px(t), SWP_NOZORDER | SWP_NOACTIVATE | if self.full() { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); } }
+        self.place_orb();
         if let Some(t) = self.active() { self.place_web_view(&t) } s.redraw();
+    }
+    fn place_orb(&self) {
+        if self.surface.borrow().is_none() { return } let s = self.surface();
+        if let Some(o) = &*self.orb.borrow() { let (w, h) = s.size(); let t = self.top(); let k = s.scale(); let px = |v: f32| (v * k).round() as i32; unsafe { let _ = SetWindowPos(o.hwnd(), None, px(w) - px(SIDE) + px(self.orb_in.get()), px(t), px(SIDE), px(h) - px(t), SWP_NOZORDER | SWP_NOACTIVATE | if self.full() { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); } }
     }
     // hidden tabs are placed when shown, so dragging the window edge only costs one page's layout
     pub fn place_web_view(&self, t: &Tab) { if let Some(c) = t.controller() { let s = self.surface(); let k = s.scale(); let r = self.page(); let px = |v: f32| (v * k).round() as i32; let _ = unsafe { c.SetBounds(RECT { left: px(r.x), top: px(r.y), right: px(r.right()), bottom: px(r.bottom()) }) }; } }
@@ -93,7 +97,7 @@ impl Window {
         if self.private { let b = Rect::new(right + 4.0, my(26.0), 94.0, 26.0); ui.pen.fill(b, 9.0, p.field); ui.pen.icon("eye-off", Rect::new(b.x + 9.0, b.y, 14.0, 26.0), 14.0, p.accent); ui.line("Private", Rect::new(b.x + 30.0, b.y, 60.0, 26.0), font(12.0), p.accent); ui.note("Private", b) }
         self.tool(ui, Rect::new(right + badge, my(28.0), 30.0, 28.0), "chevron-down", "Search tabs", "searchTabs", 17.0, |w| w.run("searchTabs"));
         let max = self.maximized(); for (n, (id, name, shape)) in [("min", "Minimize", "M 0 5.5 H 10"), ("max", if max { "Restore" } else { "Maximize" }, if max { "M 2.5 2.5 V 0.5 H 9.5 V 7.5 H 7.5 M 0.5 2.5 H 7.5 V 9.5 H 0.5 Z" } else { "M 0.5 0.5 H 9.5 V 9.5 H 0.5 Z" }), ("close", "Close", "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5")].into_iter().enumerate() {
-            let r = Rect::new(wide - (3 - n) as f32 * CAPTION, 0.0, CAPTION, 34.0); let hot = ui.is_hot(id); let red = hot && id == "close"; if hot { ui.pen.fill(r, 0.0, if red { Color::of((0xC4, 0x2B, 0x1C)) } else { p.hover }) } let b = r.center(10.0, 10.0); ui.pen.shape_at(shape, b.x, b.y, if red { Color::of((255, 255, 255)) } else { p.text }, 1.0);
+            let r = Rect::new(wide - (3 - n) as f32 * CAPTION, 0.0, CAPTION, 34.0); let k = ui.lit(id, true); let red = k > 0.5 && id == "close"; if k > 0.0 { ui.pen.fill(r, 0.0, if id == "close" { Color::of((0xC4, 0x2B, 0x1C)) } else { p.hover }.fade(k)) } let b = r.center(10.0, 10.0); ui.pen.shape_at(shape, b.x, b.y, if red { Color::of((255, 255, 255)) } else { p.text }, 1.0);
             let me = self.me.clone(); ui.add(El { rect: r, ..act(id, name, move || if let Some(w) = me.upgrade() { let h = w.hwnd(); unsafe { match id { "min" => { let _ = ShowWindow(h, SW_MINIMIZE); } "max" => { let _ = ShowWindow(h, if w.maximized() { SW_RESTORE } else { SW_MAXIMIZE }); } _ => { let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)); } } } }) });
         }
         // --- toolbar buttons
@@ -135,7 +139,7 @@ impl Window {
 
     /// Leans the frame towards the colour of the site in front.
     fn colour_frame(&self, now: bool) {
-        let p = theme::palette(self.private); let site = if settings::cur().site_tint && !self.private { self.active().filter(|t| !t.is_internal()).and_then(|t| t.icon.borrow().as_ref().and_then(|i| theme::dominant(i))) } else { None }; let c = site.map_or(p.frame, |s| p.frame.mix(s, if p.dark { 0.26 } else { 0.3 })); if c == self.frame.replace(c) && !now { return }
+        let p = theme::palette(self.private); let site = if settings::cur().site_tint && !self.private { self.active().filter(|t| !t.is_internal()).and_then(|t| t.icon.borrow().as_ref().and_then(|i| theme::dominant(i))) } else { None }; let c = site.map_or(p.frame, |s| p.frame.mix(s, if theme::look() == "dark" { 0.12 } else if p.dark { 0.26 } else { 0.3 })); if c == self.frame.replace(c) && !now { return }
         unsafe { let h = self.hwnd(); let dark = p.dark as i32; let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4); let v = c.colorref(); let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, (&raw const v).cast(), 4); } self.redraw()
     }
     fn save_place(&self) {
@@ -272,7 +276,7 @@ impl Window {
 
     // ---------- Orb ----------
 
-    fn toggle_orb(self: &Rc<Self>) { if self.private { return self.toast("Orb is off in private windows, because it sends page text to an AI company.") } if self.orb.borrow().is_some() { self.close_orb(); return self.focus_page() } let o = Orb::new(self); *self.orb.borrow_mut() = o.clone(); self.layout(); if let Some(o) = o { o.focus() } }
+    fn toggle_orb(self: &Rc<Self>) { if self.private { return self.toast("Orb is off in private windows, because it sends page text to an AI company.") } if self.orb.borrow().is_some() { self.close_orb(); return self.focus_page() } let o = Orb::new(self); *self.orb.borrow_mut() = o.clone(); if let Some(o) = &o && super::surface::motion() { self.orb_in.set(90.0); let (me, start) = (self.me.clone(), Instant::now()); let s = o.surface(); *s.tick.borrow_mut() = Some(Rc::new(move || { let Some(w) = me.upgrade() else { return false }; let t = (start.elapsed().as_secs_f32() / 0.28).min(1.0); w.orb_in.set(90.0 * (1.0 - t).powi(4)); w.place_orb(); t < 1.0 })); s.next_frame() } self.layout(); if let Some(o) = o { o.focus() } }
     fn close_orb(&self) { let o = self.orb.borrow_mut().take(); if let Some(o) = o { o.shut(); self.layout() } }
     pub fn ask_orb(self: &Rc<Self>, text: &str) { if self.orb.borrow().is_none() { self.toggle_orb() } let o = self.orb.borrow().clone(); if let Some(o) = o { o.send(format!("Explain this: {text}")) } }
 

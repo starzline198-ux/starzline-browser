@@ -35,6 +35,13 @@ pub const LOOK: &str = r#"(() => {
   return { out: !!document.querySelector('a[href^="https://accounts.google.com/ServiceLogin"]') };
 })()"#;
 
+/// Asks Google for everyone signed in here, the way the account menu on its own pages does. The button alone only ever names the account in use.
+pub const EVERYONE: &str = r#"(async () => {
+  const r = await fetch("https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&json=standard", { method: "POST", credentials: "include" }); if (!r.ok) return [];
+  const l = JSON.parse(await r.text())?.[1]; if (!Array.isArray(l)) return []; const s = v => typeof v === "string" ? v : "";
+  return l.filter(a => Array.isArray(a) && s(a[3]).includes("@") && a[9] !== 0 && a[14] !== 1).slice(0, 12).map(a => ({ email: s(a[3]), name: s(a[2]), picture: s(a[4]).replace(/^\/\//, "https://") }));
+})()"#;
+
 /// Where to fetch the picture at a size that stays sharp. Only from where Google keeps them.
 pub fn picture_url(u: &str) -> Option<String> {
     let p = Url::parse(u).ok()?; if p.scheme() != "https" || !p.host_str()?.ends_with(".googleusercontent.com") { return None }
@@ -42,12 +49,17 @@ pub fn picture_url(u: &str) -> Option<String> {
 }
 pub fn has_picture(email: &str, from: &str) -> bool { file().get().iter().any(|a| a.email == email && a.from == from && !a.picture.is_empty()) }
 
+/// Adds accounts that are signed in but haven't been used here yet, after the ones that have.
+pub fn also(l: Vec<(String, String, Option<(Vec<u8>, String)>)>) {
+    let front = all(); for (email, name, pic) in l.into_iter().rev() { let known = all().iter().any(|a| a.email == email); if !known || pic.is_some() { seen(&email, &name, pic) } }
+    let mut now = all(); let place = |a: &Account| front.iter().position(|f| f.email == a.email).unwrap_or(usize::MAX); now.sort_by_key(place); if *file().get() != now { *file().edit() = now; changed() }
+}
 /// Notes that this account is in use. `picture` is the file and where it came from, if there's a new one.
 pub fn seen(email: &str, name: &str, picture: Option<(Vec<u8>, String)>) {
     let ok = |s: &str| s.chars().count() <= 254 && !s.chars().any(char::is_control); if !ok(email) || !email.contains('@') { return }
     let mut l = all(); let mut a = l.iter().position(|a| a.email == email).map(|i| l.remove(i)).unwrap_or_default(); a.email = email.into(); if !name.is_empty() && ok(name) { a.name = name.into() }
     if let Some((bytes, from)) = picture && bytes.len() < 200_000 && favicons::decode(&bytes, 64).is_some() { a.picture = favicons::base64(&bytes); a.from = from }
-    l.insert(0, a); l.truncate(10); if *file().get() == l { return }
+    l.insert(0, a); l.truncate(12); if *file().get() == l { return }
     *file().edit() = l; changed()
 }
 pub fn clear() { if file().get().is_empty() { return } file().edit().clear(); changed(); file().flush(); let _ = std::fs::remove_file(paths::file("accounts.json.bak")); }

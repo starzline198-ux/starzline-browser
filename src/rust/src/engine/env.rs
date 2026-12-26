@@ -36,6 +36,8 @@ pub async fn environment() -> Result<Env> {
 }
 
 async fn create() -> Result<Env> {
+    // starting the engine holds everything up for a moment, so the window gets to appear first
+    let (g, l) = later(); crate::exec::post(move || g.give(())); l.await;
     let scheme = CoreWebView2CustomSchemeRegistration::new("starzline".into());
     unsafe { scheme.set_treat_as_secure(true); scheme.set_has_authority_component(true); scheme.set_allowed_origins(vec!["starzline://*".into()]); }
     let o = CoreWebView2EnvironmentOptions::default();
@@ -48,7 +50,7 @@ async fn create() -> Result<Env> {
     }
     let o: ICoreWebView2EnvironmentOptions = o.into(); let dir = h(&paths::engine().to_string_lossy());
     let e = ask!(CreateCoreWebView2EnvironmentCompletedHandler, |cb| CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &dir, &o, &cb))?.ok_or(windows::core::Error::from(E_ABORT))?;
-    let mut token = 0; let me = e.clone();
+    paths::mark("engine started"); let mut token = 0; let me = e.clone();
     let gone = BrowserProcessExitedEventHandler::create(Box::new(move |_, a| {
         if current().as_ref() != Some(&me) { return Ok(()) }
         if a.is_some_and(|a| super::com::get(|p| unsafe { a.BrowserProcessExitKind(p) }) == COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED) { paths::log("Browser process ended unexpectedly") }
@@ -71,9 +73,9 @@ pub async fn controller(window: HWND, private: bool, ours: bool) -> Result<(ICor
         if let Ok(o) = o.cast::<ICoreWebView2ControllerOptions3>() { o.SetDefaultBackgroundColor(colour(theme::page_background(private)))? }
     }
     let c = ask!(CreateCoreWebView2ControllerCompletedHandler, |cb| e.CreateCoreWebView2ControllerWithOptions(window, &o, &cb))?.ok_or(windows::core::Error::from(E_ABORT))?;
-    let v = unsafe { c.CoreWebView2()? }; let p = profile(&v)?;
+    paths::mark("page view made"); let v = unsafe { c.CoreWebView2()? }; let p = profile(&v)?;
     if READY.with(|r| r.borrow_mut().insert(private)) { apply_settings(&p, private); if !private { spawn(async move { shield::sync(p.clone()).await; super::extensions::refresh(&p).await }) } }
-    if !private && !ours { within(3000, shield::settled()).await; }
+    if !private && !ours && !shield::in_place() { within(3000, shield::settled()).await; paths::mark("Shield ready") }
     Ok((c, v))
 }
 pub fn profile(v: &ICoreWebView2) -> Result<ICoreWebView2Profile> { unsafe { v.cast::<ICoreWebView2_13>()?.Profile() } }

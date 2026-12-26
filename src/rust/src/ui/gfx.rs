@@ -33,14 +33,24 @@ pub struct Font { pub size: f32, pub bold: bool, /// Height of a line, or 0 for 
 pub const fn font(size: f32) -> Font { Font { size, bold: false, line: 0.0 } }
 impl Font { pub const fn bold(self) -> Self { Self { bold: true, ..self } } pub const fn line(self, line: f32) -> Self { Self { line, ..self } } }
 
-struct Shared { d2d: ID2D1Factory, dw: IDWriteFactory, family: HSTRING, round: ID2D1StrokeStyle, icons: RefCell<HashMap<&'static str, ID2D1PathGeometry>> }
+struct Shared { d2d: ID2D1Factory, dw: IDWriteFactory, family: HSTRING, /** Our own typeface, or None when Windows wouldn't take it and its own is used. */ faces: Option<IDWriteFontCollection>, round: ID2D1StrokeStyle, icons: RefCell<HashMap<&'static str, ID2D1PathGeometry>> }
 thread_local! { static SHARED: &'static Shared = Box::leak(Box::new(start().expect("Windows can draw"))); }
 fn shared() -> &'static Shared { SHARED.with(|s| *s) }
 fn start() -> Result<Shared> { unsafe {
     let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?; let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
     let mut fonts = None; dw.GetSystemFontCollection(&mut fonts, false)?; let (mut i, mut there) = (0, false.into()); if let Some(f) = &fonts { f.FindFamilyName(w!("Segoe UI Variable Text"), &mut i, &mut there)? }
+    let own = own_font(&dw).map_err(|e| crate::core::paths::log(format!("The typeface: {e}"))).ok();
     let round = d2d.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, dashCap: D2D1_CAP_STYLE_ROUND, lineJoin: D2D1_LINE_JOIN_ROUND, miterLimit: 10.0, ..Default::default() }, None)?;
-    Ok(Shared { d2d, dw, family: (if there.as_bool() { "Segoe UI Variable Text" } else { "Segoe UI" }).into(), round, icons: Default::default() })
+    Ok(Shared { d2d, dw, family: (if own.is_some() { "Figtree" } else if there.as_bool() { "Segoe UI Variable Text" } else { "Segoe UI" }).into(), faces: own, round, icons: Default::default() })
+} }
+/// Figtree travels inside the program: DirectWrite gets it for what we draw, and GDI for the text boxes Windows draws. It's only ever loaded for us, never installed.
+fn own_font(dw: &IDWriteFactory) -> Result<IDWriteFontCollection> { unsafe {
+    let five: IDWriteFactory5 = dw.cast()?; let loader = five.CreateInMemoryFontFileLoader()?; dw.RegisterFontFileLoader(&loader)?; let set = five.CreateFontSetBuilder()?;
+    for n in ["/figtree-400.ttf", "/figtree-600.ttf"] {
+        let b = crate::engine::pages::file(n).ok_or(windows::core::Error::empty())?; set.AddFontFile(&loader.CreateInMemoryFontFileReference(dw, b.as_ptr().cast(), b.len() as u32, None)?)?;
+        let n = 0u32; if AddFontMemResourceEx(b.as_ptr().cast(), b.len() as u32, None, &n).is_invalid() { return Err(windows::core::Error::from_thread()) }
+    }
+    five.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()
 } }
 pub fn family() -> &'static HSTRING { &shared().family }
 
@@ -49,7 +59,7 @@ pub fn family() -> &'static HSTRING { &shared().family }
 pub struct Text(pub IDWriteTextLayout);
 pub fn layout(s: &str, f: Font, width: f32, wrap: bool, align: Align) -> Text { unsafe {
     let g = shared(); let t: Vec<u16> = s.encode_utf16().collect(); let weight = if f.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
-    let fmt = g.dw.CreateTextFormat(&g.family, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("")).expect("a text format");
+    let fmt = g.dw.CreateTextFormat(&g.family, g.faces.as_ref(), weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("")).expect("a text format");
     let _ = fmt.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP }); let _ = fmt.SetTextAlignment(match align { Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING, Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER });
     if f.line > 0.0 { let _ = fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, f.line, f.line * 0.72); }
     if !wrap && let Ok(dots) = g.dw.CreateEllipsisTrimmingSign(&fmt) { let _ = fmt.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots); }
@@ -59,8 +69,10 @@ impl Text {
     pub fn size(&self) -> (f32, f32) { let mut m = DWRITE_TEXT_METRICS::default(); let _ = unsafe { self.0.GetMetrics(&mut m) }; (m.widthIncludingTrailingWhitespace.min(m.layoutWidth.max(1.0)).ceil(), m.height.ceil()) }
     pub fn embolden(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
     /// A book-like face for greetings. Every copy of Windows has it.
-    pub fn serif(&self, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Georgia"), DWRITE_TEXT_RANGE { startPosition: 0, length: len }) }; }
-    pub fn mono(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Consolas"), DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
+    pub fn serif(&self, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Georgia"), DWRITE_TEXT_RANGE { startPosition: 0, length: len }) }; self.windows_own(0, len); }
+    /// Looks for these letters' face among Windows' own instead of ours.
+    fn windows_own(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontCollection(None, DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
+    pub fn mono(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Consolas"), DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; self.windows_own(at, len); }
     /// Where a run of characters ends up, one box per line.
     /// The place in the text nearest a point, counted the way Windows counts.
     pub fn place(&self, x: f32, y: f32) -> u32 { let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default()); let _ = unsafe { self.0.HitTestPoint(x, y, &mut after, &mut inside, &mut m) }; m.textPosition + if windows::core::BOOL::as_bool(after) { m.length } else { 0 } }

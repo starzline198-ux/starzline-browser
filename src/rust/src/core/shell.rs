@@ -47,3 +47,11 @@ mod drag_tests {
         let d = super::file_data(&f.to_string_lossy()).unwrap(); let ask = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }; assert!(d.QueryGetData(&ask).is_ok()); drop(d); let _ = std::fs::remove_file(&f); assert!(super::file_data(r"C:\no\such\file.txt").is_err());
     } }
 }
+
+/// Windows' own encryption, tied to this person's account. `close` locks, otherwise it opens. `salt` keeps one kind of secret from being opened as another.
+pub fn seal(data: &[u8], salt: &[u8], close: bool) -> super::Res<Vec<u8>> { unsafe {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree}; use windows::Win32::Security::Cryptography::*;
+    let blob = |b: &[u8]| CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 }; let mut out = CRYPT_INTEGER_BLOB::default(); let (d, s) = (blob(data), blob(salt));
+    if close { CryptProtectData(&d, PCWSTR::null(), Some(&s), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) } else { CryptUnprotectData(&d, None, Some(&s), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.map_err(|e| e.message())?;
+    let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec(); let _ = LocalFree(Some(HLOCAL(out.pbData.cast()))); Ok(v)
+} }

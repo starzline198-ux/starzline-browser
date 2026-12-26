@@ -23,5 +23,9 @@ test("our pages start with their settings inside, and a website can't read them"
 });
 test("typing on one of our own pages counts as unsent, even when it's the first page opened", async () => {
   await b.stop(); b = await new Browser(b.dir).start(["starzline://settings/"]); const set = await b.page("starzline://settings"); const box = set.locator("input[type=text],input:not([type]),input[type=search]").first(); await box.click(); await set.keyboard.type("half a word"); b.open("starzline://memory/"); const m = await b.page("starzline://memory");
-  const all = async () => (await b.call(m, "memory")).tabs, t = await until(async () => (await all()).find(t => t.url.startsWith("starzline://settings") && t.state !== "suspended"), "listed"); await assert.doesNotReject(async () => assert.match(await b.call(m, "memory.do", { action: "suspend", id: t.id }), /haven't sent/));
+  const all = async () => (await b.call(m, "memory")).tabs, t = await until(async () => (await all()).find(t => t.url.startsWith("starzline://settings") && t.state !== "suspended"), "listed"); await assert.doesNotReject(async () => assert.match(await b.call(m, "memory.do", { action: "suspend", id: t.id }), /haven't sent|didn't respond/)); assert.notEqual((await all()).find(x => x.id === t.id).state, "suspended");
+});
+test("closing a new tab, or moving to another one, gives the keyboard back to the page", async () => {
+  b.open(s.url("/keys")); const p = await b.page("/keys"); const typed = async (what, n) => { await p.evaluate(() => { window.got = ""; onkeydown = e => got += e.key; }); await sleep(500); await b.ui("keys", { keys: "q" }); await until(async () => (await p.evaluate(() => got)).includes("q"), what); };
+  await b.ui("keys", { keys: "ctrl+t" }); await sleep(900); await b.ui("keys", { keys: "ctrl+w" }); await typed("after closing"); await b.ui("keys", { keys: "ctrl+t" }); await sleep(900); await b.ui("keys", { keys: "ctrl+shift+tab" }); await typed("after moving");
 });

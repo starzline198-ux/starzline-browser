@@ -250,7 +250,11 @@ impl Ui<'_> {
     /// A square button with an icon in it, used across the toolbar and panels.
     pub fn icon_button(&mut self, r: Rect, icon: &'static str, size: f32, c: Color, e: El) {
         let id = e.id.clone(); let k = self.glide(&format!("h:{id}"), if self.is_hot(&id) && !e.off { 1.0 } else { 0.0 }, if self.is_hot(&id) { 130.0 } else { 240.0 }); let d = self.glide(&format!("d:{id}"), if self.is_down(&id) { 1.0 } else { 0.0 }, if self.is_down(&id) { 60.0 } else { 240.0 });
-        self.pen.fill(r, 8.0, self.p.hover.fade(k).mix(self.p.press, d)); if !icon.is_empty() { self.pen.icon(icon, r, size, c.fade(if e.off { 0.32 } else { 1.0 })) } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
+        self.pen.fill(r, 8.0, self.p.hover.fade(k).mix(self.p.press, d)); if !icon.is_empty() {
+            // it answers the pointer: grows a touch, gives when pressed, and a few move the way they're meant to go
+            let mut turn = match icon { "settings" => 60.0 * k, "plus" => 90.0 * k, "rotate-cw" => 35.0 * k, _ => 0.0 }; if id == "Reload" { if icon == "x" { self.jump("spin", -230.0) } else { turn += self.glide("spin", 0.0, 800.0) } }
+            let push = match icon { "arrow-left" => -1.5 * k, "arrow-right" => 1.5 * k, _ => 0.0 }; self.pen.icon_turned(icon, Rect { x: r.x + push, ..r }, size * (1.0 + 0.06 * k - 0.14 * d), c.fade(if e.off { 0.32 } else { 1.0 }), turn)
+        } self.ring(&id, r, 8.0); self.add(El { rect: r, focusable: true, ..e })
     }
     /// A plain button with words. Returns its width, which depends on them.
     /// A filled circle with an icon in it.

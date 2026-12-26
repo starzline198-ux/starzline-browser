@@ -33,13 +33,13 @@ pub struct Window {
     pub tabs: RefCell<Vec<Rc<Tab>>>, active: RefCell<Option<Rc<Tab>>>, pub closed: RefCell<Vec<(SavedTab, usize)>>, orphans: RefCell<Vec<Rc<Tab>>>,
     pub strip: Strip, pub address: Address, pub downloads_panel: RefCell<Option<Rc<Popup>>>, notice: RefCell<Option<Notice>>,
     full_by_page: Cell<bool>, full_by_person: Cell<bool>, before: Cell<Option<(WINDOWPLACEMENT, i32)>>, pub web_focus: Cell<bool>, last_focus: Cell<HWND>, closing: Cell<bool>, sure: Cell<bool>, ready: Cell<bool>,
-    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>, orb_in: Cell<f32>,
+    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>, orb_in: Cell<f32>, orb_woke: Cell<Option<Instant>>,
 }
 
 impl Window {
     pub fn create(private: bool) -> Option<Rc<Self>> {
         let frame = theme::palette(private).frame;
-        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), surface: Default::default(), orb: Default::default(), orb_in: Cell::new(0.0), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
+        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), surface: Default::default(), orb: Default::default(), orb_in: Cell::new(0.0), orb_woke: Cell::new(None), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
         let ((x, y, cx, cy), max) = place(private); let (a, b) = (w.me.clone(), w.me.clone());
         let hook = Box::new(move |h: HWND, m: u32, wp: WPARAM, lp: LPARAM| a.upgrade().and_then(|w| w.message(h, m, wp, lp)));
         let s = Surface::new(None, if private { "Starzline (Private)" } else { "Starzline" }, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, Default::default(), (x, y, cx, cy), private, Some(hook), move |ui| if let Some(w) = b.upgrade() { w.draw(ui) })?; let h = s.hwnd();
@@ -78,6 +78,11 @@ impl Window {
         self.place_orb();
         if let Some(t) = self.active() { self.place_web_view(&t) } s.redraw();
     }
+    /// Orb looks around once when the pointer comes over him, then is still again.
+    fn orb_wakes(&self, ui: &mut Ui) -> Option<f32> {
+        let hot = ui.is_hot("Orb assistant"); if self.orb_woke.get().is_none() && hot && ui.can_move() { self.orb_woke.set(Some(Instant::now())) } let t = self.orb_woke.get()?.elapsed().as_secs_f32();
+        if t < 2.4 { ui.again(); Some(t) } else { if !hot { self.orb_woke.set(None) } None }
+    }
     fn place_orb(&self) {
         if self.surface.borrow().is_none() { return } let s = self.surface();
         if let Some(o) = &*self.orb.borrow() { let (w, h) = s.size(); let t = self.top(); let k = s.scale(); let px = |v: f32| (v * k).round() as i32; unsafe { let _ = SetWindowPos(o.hwnd(), None, px(w) - px(SIDE) + px(self.orb_in.get()), px(t), px(SIDE), px(h) - px(t), SWP_NOZORDER | SWP_NOACTIVATE | if self.full() { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW }); } }
@@ -105,7 +110,7 @@ impl Window {
         b(self, ui, &mut x, "arrow-left", "Back", "back", !t.can_back(), |w| w.run("back")); b(self, ui, &mut x, "arrow-right", "Forward", "forward", !t.can_forward(), |w| w.run("forward")); let busy = t.loading.get(); b(self, ui, &mut x, if busy { "x" } else { "rotate-cw" }, if busy { "Stop" } else { "Reload" }, "reload", false, |w| if let Some(t) = w.active() { w.run(if t.loading.get() { "stop" } else { "reload" }) }); if settings::cur().show_home { b(self, ui, &mut x, "house", "Home", "home", false, |w| w.run("home")) } let left = x;
         let (orb, has) = (settings::cur().ai_button && !self.private, downloads::all().iter().any(|d| d.private == self.private)); let pins: Vec<_> = if self.private || narrow { vec![] } else { extensions::installed().into_iter().filter(|x| x.on && x.pinned).take(5).collect() }; let n = pins.len() + [has, orb, !narrow, !narrow, !self.private, true].iter().filter(|v| **v).count(); x = wide - 7.0 - n as f32 * 36.0 + 2.0; let ar = Rect::new(left + 5.0, y + (tool_h - if tool_h < 40.0 { 30.0 } else { 34.0 }) / 2.0, (x - 6.0 - left - 5.0).max(60.0), if tool_h < 40.0 { 30.0 } else { 34.0 });
         if has { let going: Vec<_> = downloads::all().into_iter().filter(|d| d.running() && d.private == self.private).collect(); let on = !going.is_empty(); let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; self.tool_off(ui, r, "", "Downloads", "downloads", 17.0, false, |w| w.show_downloads()); ui.pen.icon("download", r, if on { 13.0 } else { 17.0 }, if on { p.accent_text } else { p.text }); if on { let (got, all) = going.iter().filter(|d| d.total > 0).fold((0, 0), |a, d| (a.0 + d.received, a.1 + d.total)); let v = ui.glide("downloaded", if all > 0 { got as f32 / all as f32 } else { 0.0 }, 600.0).clamp(0.0, 0.999); let c = r.center(26.0, 26.0); ui.pen.outline(c, 13.0, 2.0, p.line); if v > 0.01 { let (s, k) = (v * std::f32::consts::TAU).sin_cos(); ui.pen.shape_at(&format!("M13 1A12 12 0 {} 1 {:.2} {:.2}", if v > 0.5 { 1 } else { 0 }, 13.0 + 12.0 * s, 13.0 - 12.0 * k), c.x, c.y, p.accent, 2.0) } } else { ui.jump("downloaded", 0.0) } }
-        if orb { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; self.tool_off(ui, r, "", "Orb assistant", "assistant", 17.0, false, |w| w.run("assistant")); ui.pen.orb(r.center(19.0, 19.0), &p, None) }
+        if orb { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; self.tool_off(ui, r, "", "Orb assistant", "assistant", 17.0, false, |w| w.run("assistant")); let t = self.orb_wakes(ui); let k = ui.lit("Orb assistant", true); let s = 19.0 + 1.5 * k; ui.pen.orb(r.center(s, s), &p, t) }
         for e in pins { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; let (me, id) = (self.me.clone(), e.id.clone()); ui.icon_button(r, if e.icon.is_some() { "" } else { "puzzle" }, 17.0, p.text, El { tip: e.name.clone(), ..act(e.id.clone(), e.name.clone(), move || if let Some(w) = me.upgrade() { w.open_extension(&id) }) }); if let Some(i) = &e.icon { ui.pen.picture(i, r.center(18.0, 18.0), 1.0) } }
         if !narrow { b(self, ui, &mut x, "puzzle", "Extensions", "", false, |w| w.show_extensions()); b(self, ui, &mut x, "settings", "Settings", "", false, |w| w.open_internal("settings")) }
         if !self.private { let r = Rect::new(x, by, 34.0, 32.0); x += 36.0; let who = accounts::all().into_iter().next(); self.tool_off(ui, r, if who.is_some() { "" } else { "user" }, "Google accounts", "", 17.0, false, |w| w.show_accounts()); if let Some(a) = who { ui.avatar(&a, r.center(24.0, 24.0)) } }
@@ -207,9 +212,12 @@ impl Window {
     fn load(self: &Rc<Self>, t: &Rc<Tab>) { let (w, t) = (self.clone(), t.clone()); exec::spawn(async move { match t.ensure(true).await { Ok(_) => lifecycle::wake(), Err(e) => w.engine_failed(e) } }) }
 
     pub fn activate(self: &Rc<Self>, t: &Rc<Tab>) {
+        super::panels::drop_offer();
         if !self.tabs.borrow().iter().any(|x| x.id == t.id) { return } let old = self.active(); if old.as_ref().is_some_and(|o| o.id == t.id) && t.awake() { return t.show() } *self.active.borrow_mut() = Some(t.clone()); self.place_web_view(t);
         if t.awake() { t.show() } else if t.state.get() != State::Crashed && !t.url.borrow().is_empty() { t.last_active.set(Instant::now()); self.load(t) } if let Some(o) = old.filter(|o| o.id != t.id) { o.hide() }
         self.strip.reveal(t); self.loading.set(None); self.reflect(); session::changed(); lifecycle::wake(); if let Some(o) = &*self.orb.borrow() { o.redraw() } if self.full_by_page.get() { self.page_fullscreen(false) }
+        // the keyboard goes back to the page, unless this is a new tab waiting for an address
+        if self.address.focused() && !["", "about:blank"].contains(&t.url.borrow().as_str()) && !t.url.borrow().starts_with("starzline://newtab") { self.focus_page() }
     }
     pub fn close_tab(self: &Rc<Self>, t: &Rc<Tab>, by_mouse: bool) {
         let l = self.tabs.borrow().clone(); let Some(i) = l.iter().position(|x| x.id == t.id) else { return }; let u = t.address(); if omnibox::is_web_url(&u) || u.starts_with("file:") { self.closed.borrow_mut().push((t.save(), i)) } if l.len() == 1 { return self.close() }

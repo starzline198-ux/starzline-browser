@@ -1,7 +1,7 @@
 //! One tab: its page, its place in history, and putting it to sleep without losing anything.
 use super::com::{get, h, text, yes};
 use super::{bridge, env, measure, menu, pages};
-use crate::core::{Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::{log, mark}, session::{self, NavEntry, SavedTab}, settings, zoom};
+use crate::core::{passwords, Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::{log, mark}, session::{self, NavEntry, SavedTab}, settings, zoom};
 use crate::exec::{self, later, post, spawn, within};
 use crate::ui::{dialogs, theme, window::Window};
 use serde_json::{Value, json};
@@ -58,7 +58,7 @@ pub struct Tab {
     creating: Cell<bool>, waiting: RefCell<Vec<exec::Give<()>>>, watching: Cell<bool>,
     // Back/forward entries from before a suspension. The engine can't load these into a new view, so we step through them ourselves.
     back: RefCell<Vec<NavEntry>>, forward: RefCell<Vec<NavEntry>>, live: RefCell<Vec<NavEntry>>, live_index: Cell<usize>, reset_after_commit: Cell<bool>,
-    revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
+    revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, /** Whether the page asks for a name or password that Starzline has. */ pub signin: Cell<bool>, round: Cell<u32>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
     frames: RefCell<Vec<ICoreWebView2Frame>>,
 }
 
@@ -81,7 +81,7 @@ impl Tab {
         Rc::new_cyclic(|me| Self {
             id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false),
             state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), bad_certificate: Default::default(), prompts: Default::default(), controller: Default::default(), core: Default::default(),
-            creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false),
+            creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false), signin: Cell::new(false), round: Cell::new(0),
             guessed: Default::default(), internal_ok: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
         })
     }
@@ -91,7 +91,7 @@ impl Tab {
     pub fn controller(&self) -> Option<ICoreWebView2Controller> { self.controller.borrow().clone() }
     pub fn awake(&self) -> bool { self.core.borrow().is_some() }
     pub fn address(&self) -> String { self.url.borrow().clone() }
-    fn source(&self) -> String { self.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default() }
+    pub fn source(&self) -> String { self.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default() }
     fn heading(&self) -> String { self.core().map(|c| text(|p| unsafe { c.DocumentTitle(p) })).unwrap_or_default() }
     pub fn is_active(&self) -> bool { self.window().and_then(|w| w.active()).is_some_and(|t| t.id == self.id) }
     pub fn is_internal(&self) -> bool { self.url.borrow().starts_with("starzline://") }
@@ -167,6 +167,7 @@ impl Tab {
         on!(c, add_ZoomFactorChanged, ZoomFactorChangedEventHandler, |t, _a| t.soon(|t| { let Some(c) = t.controller() else { return }; let now = get(|p| c.ZoomFactor(p)); if (now - t.zoomed.get()).abs() > 0.001 { zoom::save(&t.source(), t.private, now) } })); // Ctrl and the mouse wheel
         on!(c, add_AcceleratorKeyPressed, AcceleratorKeyPressedEventHandler, |t, a| if let Some(a) = a {
             let k = get(|p| a.KeyEventKind(p));
+            if k == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && get(|p| a.VirtualKey(p)) == 0x1B { t.soon(|_| crate::ui::panels::drop_offer()) }
             if (k == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || k == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) && let Some(cmd) = commands::matching(get(|p| a.VirtualKey(p)) as u16) && !(cmd == "stop" && !t.loading.get()) {
                 let _ = a.SetHandled(true); t.soon(move |t| if let Some(w) = t.window() { w.run(&cmd) })
             }
@@ -199,7 +200,7 @@ impl Tab {
             if !old.is_empty() && old != url { self.back.borrow_mut().push(NavEntry { url: old, title: self.title.borrow().clone() }); self.forward.borrow_mut().clear() }
         }
         if fresh { *self.url.borrow_mut() = url.into(); self.title.borrow_mut().clear(); *self.icon.borrow_mut() = None }
-        let frozen = self.state.get() == State::Frozen; if !frozen { self.state.set(State::Live) } self.loading.set(true); self.notify();
+        let frozen = self.state.get() == State::Frozen; if !frozen { self.state.set(State::Live) } self.loading.set(true); self.page_left(); self.notify();
         let (me, url) = (self.rc(), url.to_string());
         spawn(async move {
             match me.ensure(false).await {
@@ -219,7 +220,7 @@ impl Tab {
         if !ours && !matches!(set, Some(Ok(()))) { let _ = unsafe { a.SetCancel(true) }; return } // never load a site while the door to the program might be open
         if !yes(|p| unsafe { a.IsRedirected(p) }) { self.devices.set(false); if Some(host_of(&uri)) != *self.bad_certificate.borrow() { *self.bad_certificate.borrow_mut() = None } }
         let go: Vec<_> = self.prompts.borrow().iter().filter(|p| !p.stays).cloned().collect(); for p in go { self.dismiss(&p) }
-        self.loading.set(true); self.notify();
+        self.loading.set(true); self.page_left(); self.notify();
     }
     /// Shows the page at the size kept for its site.
     pub fn fit_zoom(&self) { let Some(c) = self.controller() else { return }; let z = zoom::of(&self.source(), self.private); if (z - self.zoomed.replace(z)).abs() > 0.001 || (get(|p| unsafe { c.ZoomFactor(p) }) - z).abs() > 0.001 { let _ = unsafe { c.SetZoomFactor(z) }; } }
@@ -238,7 +239,7 @@ impl Tab {
         if !ok && let Some(rest) = g.as_deref().and_then(|g| g.strip_prefix("https://")) && [COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE].contains(&status) {
             if let Some(c) = self.core() { let _ = unsafe { c.Navigate(&h(&format!("http://{rest}"))) }; } return // typed without a scheme, and the site has no https
         }
-        if ok { self.notice_account(); let me = self.rc(); spawn(async move { for _ in 0..3 { if !me.awake() || me.closed.get() || me.loading.get() || me.eval(WATCH_LATE.into(), 6000).await.is_ok() { return } crate::exec::sleep(1500).await } }) }
+        if ok { self.notice_account(); self.watch_signin(); let me = self.rc(); spawn(async move { for _ in 0..3 { if !me.awake() || me.closed.get() || me.loading.get() || me.eval(WATCH_LATE.into(), 6000).await.is_ok() { return } crate::exec::sleep(1500).await } }) }
         let y = self.restore_scroll.get();
         if ok && y > 0.0 { self.restore_scroll.set(0.0); if let Some(c) = self.core() { let _ = unsafe { c.ExecuteScript(&h(&format!("scrollTo({{top:{y:.0},behavior:'instant'}})")), None) }; } }
         self.notify(); session::changed();
@@ -375,6 +376,22 @@ impl Tab {
 
     // ---------- things pages ask for ----------
 
+    fn page_left(&self) { self.signin.set(false); self.round.set(self.round.get() + 1); if self.is_active() { self.soon(|_| crate::ui::panels::drop_offer()) } }
+    fn may_fill(&self) -> bool { let u = self.source(); !self.private && self.bad_certificate.borrow().as_ref() != Some(&host_of(&u)) && !passwords::users(&u).is_empty() }
+    /// Offers a saved sign-in when the page asks for one. Pages with nothing saved aren't looked at.
+    fn watch_signin(&self) {
+        let n = self.round.get() + 1; self.round.set(n); self.signin.set(false); if !self.may_fill() { return } let me = self.rc();
+        spawn(async move { let mut asked = false; for i in 0..400 {
+            crate::exec::sleep(if i < 8 { 700 } else { 2500 }).await; if me.closed.get() || !me.awake() || me.round.get() != n { return } if !me.is_active() { continue }
+            let there = me.may_fill() && me.eval(passwords::look(), 3000).await.is_ok_and(|v| v == true); if me.round.get() != n { return } if me.signin.replace(there) != there { me.notify() }
+            if !there { if asked { crate::ui::panels::drop_offer() } asked = false } else if !asked && let Some(w) = me.window() && w.may_offer() { asked = true; w.show_signins(false) }
+        } })
+    }
+    /// Fills in the sign-in someone has just picked. The page is asked which site it is once more, inside the same step that types.
+    pub fn sign_in(&self, user: String) {
+        let me = self.rc(); let u = self.source(); if !self.may_fill() { return } let (Some(site), Some(secret)) = (passwords::site(&u), passwords::secret(&u, &user)) else { return };
+        spawn(async move { if !me.eval(passwords::fill(&site, &user, &secret), 4000).await.is_ok_and(|v| v == true) && let Some(w) = me.window() { w.toast("The page moved on before it could be filled in.") } })
+    }
     /// Keeps the list of Google accounts right, from the account button on Google's own pages.
     fn notice_account(&self) {
         let url = self.source(); if self.private || !accounts::shows_account(&url) { return } let me = self.rc();

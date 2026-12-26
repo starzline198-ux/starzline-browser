@@ -78,6 +78,8 @@ pub fn key(k: u16) -> bool {
     if p.kind != Kind::Menu { let s = &p.surface; if k == VK_TAB.0 { let back = super::input::shift(); if !s.step_focus(back) { s.set_focus(None, false); s.step_focus(back); } return true } if (k == VK_RETURN.0 || k == VK_SPACE.0) && super::input::focused().is_none() { return s.press_focused() } }
     p.kind == Kind::Menu
 }
+/// Whether anything with choices in it is open.
+pub fn busy() -> bool { OPEN.with(|o| o.borrow().iter().any(|p| p.kind != Kind::Note)) }
 pub fn dialog_open() -> bool { OPEN.with(|o| o.borrow().iter().any(|p| p.kind == Kind::Dialog)) }
 /// Closes everything except dialogs, which need an answer.
 pub fn close_all() { let all: Vec<_> = OPEN.with(|o| o.borrow().iter().filter(|p| !matches!(p.kind, Kind::Dialog | Kind::List)).cloned().collect()); for p in all.iter().rev() { p.close() } hide_tip() }

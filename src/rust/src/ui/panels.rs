@@ -5,12 +5,12 @@ use super::menus::{self, Item, item, line};
 use super::popup::{self, Kind, Place, Popup};
 use super::surface::{El, Ui, act};
 use super::window::Window;
-use crate::core::{accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, fileicon, omnibox, settings, shell};
+use crate::core::{passwords, accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, fileicon, omnibox, settings, shell};
 use crate::engine::{com::{get, h, text}, env, shield, tab::{State, Tab}};
 use crate::{app, ask, exec};
 use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
 use windows::core::Interface;
@@ -42,6 +42,9 @@ fn brief(d: &Download) -> String {
     if d.state == "paused" { return s + " \u{2022} Paused" } if d.speed <= 0.0 || d.total <= 0 { return s } let left = (d.total - d.received).max(0) as f64 / d.speed; s + &if left >= 3600.0 { format!(" \u{2022} {} h left", (left / 3600.0) as i64) } else if left > 60.0 { format!(" \u{2022} {} min left", (left / 60.0) as i64) } else { format!(" \u{2022} {} s left", (left as i64).max(1)) }
 }
 
+thread_local! { static OFFER: RefCell<Weak<Popup>> = const { RefCell::new(Weak::new()) }; }
+/// Takes away the saved sign-ins, if they're showing.
+pub fn drop_offer() { if let Some(p) = OFFER.take().upgrade() && p.is_open() { p.close() } }
 impl Window {
     pub fn panel(self: &Rc<Self>, from: &str, place: Place, draw: impl Fn(&mut Ui, &Rc<Window>) + 'static) -> Option<Rc<Popup>> {
         popup::close_all(); let at = self.surface().el(from).map(|e| e.rect).unwrap_or(self.address.rect()); let me = Rc::downgrade(self); Popup::open(self.hwnd(), self.private, Kind::Panel, place, self.surface().to_screen(at), (self.hwnd(), from), move |ui| if let Some(w) = me.upgrade() { draw(ui, &w) })
@@ -125,6 +128,23 @@ impl Window {
         let (t1, e1) = (typed.clone(), Rc::downgrade(&e)); *e.on_change.borrow_mut() = Some(Rc::new(move || if let Some(e) = e1.upgrade() { *t1.borrow_mut() = e.text() })); p.on_closed(move || { me.borrow_mut().take(); let name = typed.borrow().trim().to_string(); if !name.is_empty() && name != b.title && bookmarks::root().find(&b.id).is_some() { let _ = bookmarks::edit(&b.id, Some(&name), None); } }); p.show(); e.focus(); e.select_all();
     }
 
+    // ---------- saved sign-ins ----------
+    // the offer belongs to one page, and goes when the page does
+    /// Opening it by itself mustn't get in the way of anything.
+    pub fn may_offer(&self) -> bool { !self.minimized() && !self.full() && !self.address.focused() && !popup::busy() }
+    pub fn show_signins(self: &Rc<Self>, asked: bool) {
+        let Some(t) = self.active() else { return }; let url = t.source(); let l = passwords::users(&url); if l.is_empty() { return } let host = omnibox::host_of(&url);
+        let Some(p) = self.panel("signins", Place::Right, move |ui, w| {
+            let wide = 316.0; let p = ui.p; ui.line("Sign in as", Rect::new(16.0, 13.0, wide - 32.0, 20.0), font(14.0).bold(), p.text); ui.note("Sign in as", Rect::new(16.0, 13.0, wide - 32.0, 20.0)); let mut y = 42.0;
+            for user in l.iter().take(10) {
+                let r = Rect::new(8.0, y, wide - 16.0, 42.0); y += 44.0; let title = if user.is_empty() { "No name saved" } else { user }; let (t, u, w) = (t.clone(), user.clone(), w.clone());
+                ui.row(r, false, El { hand: true, focusable: true, tip: format!("Fill in the name and password for {host}"), ..act(format!("in{user}"), format!("Sign in as {title}"), move || { popup::close_all(); t.sign_in(u.clone()); w.focus_page() }) });
+                ui.pen.icon("key-round", Rect::new(r.x + 8.0, r.y, 18.0, r.h), 16.0, p.accent_text); ui.line(title, Rect::new(r.x + 38.0, r.y + 4.0, r.w - 48.0, 18.0), font(13.0), p.text); ui.line(&host, Rect::new(r.x + 38.0, r.y + 21.0, r.w - 48.0, 17.0), font(12.0), p.text2);
+            }
+            ui.want(wide, y + 6.0)
+        }) else { return }; OFFER.set(Rc::downgrade(&p)); p.show(); if asked { self.borrow_keys(Some(p)) }
+    }
+
     // ---------- Google accounts ----------
     pub fn show_accounts(self: &Rc<Self>) {
         if self.minimized() || self.full() { return } let signed = Rc::new(Cell::new(false)); let s1 = signed.clone();
@@ -149,7 +169,7 @@ impl Window {
                 }
                 y += 8.0;
             }
-            if all.len() < 7 { y += ui.para("This list stays on this PC. Bookmarks and passwords don't sync with Chrome.", 16.0, y, wide - 32.0, font(11.5).line(17.0), p.text2) + 6.0 } ui.want(wide, y + 8.0)
+            if all.len() < 7 { y += ui.para("This list stays on this PC. Chrome keeps its own bookmarks and passwords, but you can bring them over in Settings.", 16.0, y, wide - 32.0, font(11.5).line(17.0), p.text2) + 6.0 } ui.want(wide, y + 8.0)
         }) else { return }; p.show(); self.borrow_keys(Some(p.clone()));
         // signed out some other way: the list mustn't outlast the sign-in
         let Some(v) = self.active().and_then(|t| t.core()) else { return };

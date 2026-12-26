@@ -168,6 +168,11 @@ impl Pen {
         let Some(g) = shape(name) else { return }; let b = r.center(size, size); self.at(b.x, b.y, size / 24.0);
         unsafe { if let Some(f) = inside { self.rt.FillGeometry(&g, self.ink(f), None) } self.rt.DrawGeometry(&g, self.ink(c), 1.75 * 24.0 / size * 0.86, &shared().round) } self.home()
     }
+    /// An icon turned by some degrees around its middle.
+    pub fn icon_turned(&self, name: &'static str, r: Rect, size: f32, c: Color, degrees: f32) {
+        if degrees.abs() < 0.05 { return self.icon(name, r, size, c) } let Some(g) = shape(name) else { return }; let k = size / 24.0; let (s, o) = degrees.to_radians().sin_cos(); let (s, o) = (s * k, o * k); let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        unsafe { self.rt.SetTransform(&Matrix3x2 { M11: o, M12: s, M21: -s, M22: o, M31: x - 12.0 * o + 12.0 * s, M32: y - 12.0 * s - 12.0 * o }); self.rt.DrawGeometry(&g, self.ink(c), 1.75 * 24.0 / size * 0.86, &shared().round) } self.home()
+    }
     /// The Starzline mark, or any other filled shape drawn in a 24 by 24 box.
     pub fn solid(&self, name: &'static str, r: Rect, size: f32, c: Color) { let Some(g) = shape(name) else { return }; let b = r.center(size, size); self.at(b.x, b.y, size / 24.0); unsafe { self.rt.FillGeometry(&g, self.ink(c), None) } self.home() }
     /// A one-off shape.

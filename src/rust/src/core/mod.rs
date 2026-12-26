@@ -8,6 +8,7 @@ pub mod fileicon;
 pub mod history;
 pub mod jsonfile;
 pub mod omnibox;
+pub mod passwords;
 pub mod paths;
 pub mod session;
 pub mod settings;

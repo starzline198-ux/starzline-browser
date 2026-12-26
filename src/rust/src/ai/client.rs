@@ -1,5 +1,5 @@
 //! Talks to any service that speaks the OpenAI chat format. Keys are encrypted for this Windows account.
-use crate::core::{Res, paths, settings};
+use crate::core::{Res, paths, settings, shell::seal};
 use crate::events::Event;
 use crate::exec::{self, background};
 use crate::http::{self, Request};
@@ -14,9 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use url::Url;
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::*;
-use windows::core::PCWSTR;
 
 #[derive(Clone, Copy)]
 pub struct Provider { pub id: &'static str, pub name: &'static str, pub url: &'static str, pub model: &'static str, pub needs_key: bool }
@@ -43,15 +41,9 @@ fn key_file() -> PathBuf { paths::file(&format!("orb-{}.key", provider().id)) }
 pub fn has_key() -> bool { key_file().exists() }
 pub fn ready() -> bool { !base_url().is_empty() && (!provider().needs_key || has_key()) }
 
-fn blob(b: &[u8]) -> CRYPT_INTEGER_BLOB { CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 } }
-/// Windows' own encryption, tied to this person's account.
-fn seal(data: &[u8], close: bool) -> Res<Vec<u8>> { unsafe {
-    let salt = b"Starzline.Orb"; let mut out = CRYPT_INTEGER_BLOB::default(); let (d, s) = (blob(data), blob(salt));
-    if close { CryptProtectData(&d, PCWSTR::null(), Some(&s), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) } else { CryptUnprotectData(&d, None, Some(&s), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out) }.map_err(|e| e.message())?;
-    let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec(); let _ = LocalFree(Some(HLOCAL(out.pbData.cast()))); Ok(v)
-} }
-pub fn set_key(key: &str) -> Res<()> { let f = key_file(); if key.trim().is_empty() { let _ = std::fs::remove_file(f); return Ok(()) } std::fs::write(f, seal(key.trim().as_bytes(), true)?).map_err(|e| e.to_string()) }
-fn key() -> Option<String> { String::from_utf8(seal(&std::fs::read(key_file()).ok()?, false).ok()?).ok() }
+const SALT: &[u8] = b"Starzline.Orb";
+pub fn set_key(key: &str) -> Res<()> { let f = key_file(); if key.trim().is_empty() { let _ = std::fs::remove_file(f); return Ok(()) } std::fs::write(f, seal(key.trim().as_bytes(), SALT, true)?).map_err(|e| e.to_string()) }
+fn key() -> Option<String> { String::from_utf8(seal(&std::fs::read(key_file()).ok()?, SALT, false).ok()?).ok() }
 
 /// A key or page text must not cross the network unencrypted.
 pub fn safe_address(u: &str) -> bool { Url::parse(u).is_ok_and(|u| u.scheme() == "https" || u.scheme() == "http" && is_here(&u)) }
@@ -141,5 +133,5 @@ mod tests {
         let m = a.message(); assert_eq!(m["content"], "Hello"); assert_eq!(m["tool_calls"][0]["function"]["name"], "click"); assert_eq!(m["tool_calls"][0]["function"]["arguments"], "{\"n\":1}"); assert_eq!(m["tool_calls"][0]["id"], "call_0");
     }
     #[test] fn keys_never_cross_the_network_in_the_open() { for (u, ok) in [("https://a.b/v1", true), ("http://localhost:3001/v1", true), ("http://127.0.0.1/v1", true), ("http://a.b/v1", false), ("http://localhost.evil.com", false), ("ftp://localhost", false)] { assert_eq!(safe_address(u), ok, "{u}") } }
-    #[test] fn encryption_round_trips() { let s = seal(b"secret", true).unwrap(); assert!(!s.windows(6).any(|w| w == b"secret")); assert_eq!(seal(&s, false).unwrap(), b"secret"); assert_eq!(b64(&sha256(b"abc").unwrap()), "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0") }
+    #[test] fn encryption_round_trips() { let s = seal(b"secret", SALT, true).unwrap(); assert!(!s.windows(6).any(|w| w == b"secret")); assert_eq!(seal(&s, SALT, false).unwrap(), b"secret"); assert!(seal(&s, b"other", false).is_err()); assert_eq!(b64(&sha256(b"abc").unwrap()), "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0") }
 }

@@ -19,5 +19,5 @@ export async function mover(done?: () => void) {
   }, "primary");
   void look();
   return h("div", null, src.length > 1 ? h("div", { class: "row", style: { marginBottom: "10px" } }, h("span", null, "From"), select(id, names, "Browser", v => { id = v; void look(); })) : h("p", { style: { marginBottom: "8px" } }, "From " + names[0]![1]), ...checks, exts, h("div", { style: { marginTop: "14px" } }, run), out,
-    h("p", { class: "soft", style: { marginTop: "16px", fontSize: "13px", maxWidth: "58ch" } }, "Your other browser isn't changed. Passwords and sign-ins can't be copied, because browsers lock them to themselves. Starzline offers to save each password the first time you sign in. Extensions come without their settings."));
+    h("p", { class: "soft", style: { marginTop: "16px", fontSize: "13px", maxWidth: "58ch" } }, "Your other browser isn't changed. You'll need to sign in to your sites again, because browsers lock sign-ins to themselves. Your passwords can come too: see Passwords in Settings. Extensions come without their settings."));
 }

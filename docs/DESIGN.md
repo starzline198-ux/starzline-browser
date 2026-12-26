@@ -3,7 +3,7 @@
 **Idea:** a night sky with a horizon. The name gives one line, and it does the work: it's the horizon on the new tab page, the progress line in setup, and the loading line under the address bar, each with a four-point star at its head.
 
 ## Colour
-Twilight blues, never pure grey or black. `src/rust/src/ui/theme.rs` is the source; web pages receive the same values.
+Dark is true black with neutral greys on it. Dark blue is the original twilight look, and private windows are always purple. `src/rust/src/ui/theme.rs` is the source; web pages receive the same values.
 - Frame (darkest), Surface (toolbar and pages), Field (inputs, tiles), Raised (menus, search).
 - One accent at a time, used for the thing to press and for where you are. Accents are named after real stars; Capella gold is the default.
 - The frame leans about a quarter of the way towards the colour of the site you're on. It can be turned off.
@@ -25,3 +25,9 @@ Plain, short, honest. Say what happens: "Suspend background tabs". Errors say wh
 
 ## Checking a screen
 Look at it dark and light, at 1240 and 620 px wide, at 100% and 200% scaling, with the keyboard only, and with long titles.
+
+## Type
+Figtree, in two weights, packed into the program (`src/web/static/fonts`). `gfx.rs` gives it to DirectWrite for what we draw and to GDI for the text boxes; the pages load the same files.
+
+## Movement
+Things react to the person, then go completely still. Nothing loops while idle. Frames follow the screen (`ui/clock.rs`), and values settle on a spring that keeps its speed when it changes direction (`Anim` in `ui/surface.rs`). Menus and panels fade and slide in and close at once. Windows' own "Animation effects" setting turns it all off.

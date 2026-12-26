@@ -110,3 +110,8 @@ async function draw() {
 }
 show(page); await draw(); requestAnimationFrame(() => setTimeout(() => void call("ready")));
 let resize = 0; addEventListener("resize", () => { clearTimeout(resize); resize = setTimeout(async () => { const c = page.querySelector("canvas"); if (c) (await import("./sky.js")).paint(c, document.documentElement.dataset.theme === "light", isPrivate); }, 150); });
+
+// the stars lean a little towards the pointer, and are still again as soon as it stops
+{ let at = 0, to = 0, going = false; const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const step = () => { at += (to - at) * .09; const c = page.querySelector("canvas"); if (c) c.style.transform = `translateX(${at.toFixed(2)}px)`; if (c && Math.abs(to - at) > .05) requestAnimationFrame(step); else going = false; };
+  addEventListener("pointermove", e => { if (calm.matches || page.dataset.bg !== "sky") return; to = (.5 - e.clientX / innerWidth) * 18; if (!going) { going = true; requestAnimationFrame(step); } }, { passive: true }); }

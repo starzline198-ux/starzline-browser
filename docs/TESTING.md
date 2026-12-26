@@ -9,6 +9,10 @@ Tests run the real, built program with a throwaway profile. Web pages are driven
 | `session` | Restore, page crash, killed program, crash offer, private windows leaving nothing on disk |
 | `memory`, `memory-auto` | Figures against Windows' own, suspend and return, unsent typing, automatic sleep |
 | `orb` | Collecting, files, forms, approvals, refusals, passwords; the AI is a stand-in |
+| `feel` | Saved zoom, the Customise panel, keyboard focus after closing a tab, settings kept from websites |
+| `accounts` | The list of Google accounts, from a stand-in for Google's pages |
+| `passwords` | Bringing passwords over, offering them only on their own site, filling only when picked |
+| `extensions` | Installing, pinning and removing |
 | `shield` | Ads and trackers blocked, own files allowed, Google sign-in opens |
 
 Import fixtures: `node tests/unit/fixtures.mjs <empty folder>`.

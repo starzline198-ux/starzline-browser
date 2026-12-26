@@ -14,7 +14,7 @@ Windows may say "Windows protected your PC", because the file isn't signed by a 
 - Colours, light and dark, your own background photo, private windows, bookmarks, history, downloads, and Chrome's shortcuts.
 
 ## What it doesn't do
-- Bring over passwords or sign-ins. Browsers lock those to themselves.
+- Bring over sign-ins. Browsers lock those to themselves. Passwords can come over as the file Google or Chrome lets you download.
 - Install extensions from the Chrome Web Store. Unpacked extensions work.
 - Update itself yet. The web engine is kept up to date by Microsoft.
 - Make you anonymous. Private windows save nothing on this PC, but websites, your employer or your internet provider can still see what you do.

@@ -109,3 +109,18 @@ fn google_accounts_are_read_only_from_googles_own_pages() {
     assert_eq!(address("https://mail.google.com/mail/", "a+b&c@example.com"), "https://mail.google.com/mail/?authuser=a%2Bb%26c%40example.com");
     assert_eq!(letter(&Account { email: "kim@example.com".into(), ..Default::default() }), "K");
 }
+
+#[test]
+fn password_files_are_read_and_kept_to_their_own_sites() {
+    use crate::core::passwords::*;
+    let (l, left) = read("\u{feff}name,url,username,password,note\r\nShop,https://www.shop.example/login?next=/,sam,\"a,b\"\"c\nd\",\r\nPlain,http://old.example/,sam,x,\nApp,android://abc@com.app/,sam,x,\nOdd,https://shop.example:8443/,kim,y,hello\nNone,https://empty.example/,sam,,\n").unwrap();
+    assert_eq!((l.len(), left), (2, 3)); assert_eq!((l[0].site.as_str(), l[0].user.as_str()), ("https://www.shop.example", "sam")); assert_eq!(l[1].site, "https://shop.example:8443");
+    assert!(read("a,b,c\n1,2,3").is_err() && read("").is_err()); assert_eq!(read("\"url\",\"username\",\"password\",\"httpRealm\"\n\"https://fox.example\",\"a\",\"b\",\n").unwrap().0.len(), 1);
+    for (u, want) in [("https://a.example/x?y#z", Some("https://a.example")), ("http://a.example/", None), ("starzline://settings", None), ("https://a.example@evil.example/", Some("https://evil.example")), ("data:text/html,hi", None), ("https://A.Example:443/", Some("https://a.example"))] { assert_eq!(site(u).as_deref(), want, "{u}") }
+    let f = fill("https://a.example", "sam", "\"});alert(1)//</script>"); assert!(f.contains(r#"put(pw,"\"});alert(1)//</script>")"#), "a password can't break out of the script");
+}
+
+#[test]
+fn settings_are_only_written_into_a_page_a_tab_is_opening() {
+    use crate::engine::pages::told; let _p = Profile::new(); assert!(told("", true) && told("starzline://settings/", true) && told("about:blank", true)); assert!(!told("https://example.com/", true) && !told("", false) && !told("starzline://settings/", false));
+}

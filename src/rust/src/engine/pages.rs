@@ -48,11 +48,14 @@ pub fn file(name: &str) -> Option<&'static [u8]> { FILES.iter().find(|f| f.0 == 
 /// Whether a wallpaper by this name comes with Starzline.
 pub fn has_wall(id: &str) -> bool { let start = format!("/walls/{id}."); !id.is_empty() && FILES.iter().any(|f| f.0.starts_with(&start)) }
 
+/// Whether the new tab page, asked for from there, comes with the settings inside.
+#[cfg(test)]
+pub fn told(from: &str, opening: bool) -> bool { String::from_utf8_lossy(&find("starzline://newtab/", from, opening, false).unwrap().0).contains("id=\"init\"") }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn only_our_pages_get_our_files() {
-        assert!(find("starzline://settings/ui.css", "https://example.com/", false).is_none()); assert!(find("starzline://settings/ui.css", "starzline://settings/", false).is_some()); assert!(find("starzline://nothing/", "", false).is_none());
+        assert!(find("starzline://settings/ui.css", "https://example.com/", false, false).is_none()); assert!(find("starzline://settings/ui.css", "starzline://settings/", false, false).is_some()); assert!(find("starzline://nothing/", "", true, false).is_none());
         assert!(FILES.iter().any(|f| f.0 == "/logo.png")); for p in PAGES { let s = if p.0 == "private" { "newtab" } else { p.0 }; assert!(FILES.iter().any(|f| f.0 == format!("/{s}.js")), "{s}") }
     }
 }

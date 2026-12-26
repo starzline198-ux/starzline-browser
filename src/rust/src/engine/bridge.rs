@@ -3,7 +3,7 @@
 use super::com::{h, text};
 use super::{env, extensions, lifecycle, measure, shield, tab::Tab};
 use crate::ai::client;
-use crate::core::{Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
+use crate::core::{passwords, Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::core::Interface;
 
+// the password file read last, so it can be deleted when asked
+thread_local! { static BROUGHT: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) }; }
 /// A private window's pages may not see or change what's saved.
 const PRIVATE_OK: &[&str] = &["init", "go", "suggest", "open", "settings.get", "downloads", "ready", "downloads.do", "downloads.icon", "downloads.drag", "memory", "memory.do"];
 /// Mistakes a person can put right start with this, and aren't worth logging.
@@ -84,11 +86,20 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
                 ("close", Some(x)) => { if let Some(w) = x.window() { w.close_tab(&x, false) } Value::Null } ("show", Some(x)) => { if let Some(w) = x.window() { show_in_front(&w, |w| w.activate(&x)) } Value::Null } _ => Value::Null,
             }
         }
+        // passwords: names and sites only, never the passwords themselves
+        "passwords" => json!(passwords::list()?.into_iter().map(|(site, user)| json!({"site": site, "user": user})).collect::<Vec<_>>()),
+        "passwords.import" => {
+            let Some(f) = dialogs::open_file(owner, &[("Password file", "*.csv")], "Choose the password file") else { return Ok(Value::Null) }; let b = std::fs::read(&f).map_err(|e| e.to_string())?; let (l, left) = passwords::read(&String::from_utf8_lossy(&b))?; let read = l.len(); let new = passwords::add(l)?;
+            let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned(); BROUGHT.set(Some(f)); json!({"read": read, "new": new, "left": left, "file": name})
+        }
+        "passwords.deleteFile" => { let Some(f) = BROUGHT.take() else { return oops("Choose the file first") }; std::fs::remove_file(f).map_err(|e| e.to_string())?; Value::Null }
+        "passwords.remove" => { passwords::remove(s(&a["site"]), s(&a["user"]))?; Value::Null }
         // privacy
         "clear" => {
             let hours = a["hours"].as_f64().unwrap_or(0.0); let all = hours <= 0.0; let from = if all { 0 } else { now() - (hours * 3_600_000.0) as i64 }; let mut k = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
             if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear(); if all { crate::core::zoom::forget() } }
             for (n, v) in [("cookies", COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE), ("cache", COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE), ("passwords", COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE), ("autofill", COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL)] { if wants(a, n) { k |= v } }
+            if wants(a, "passwords") { passwords::forget(from)? }
             if k.0 != 0 { let p = profile()?.cast::<ICoreWebView2Profile2>().map_err(|e| e.message())?; let (from, to) = (from as f64 / 1000.0, now() as f64 / 1000.0 + 60.0); ask!(done ClearBrowsingDataCompletedHandler, |cb| p.ClearBrowsingDataInTimeRange(k, from, to, &cb)).map_err(|e| e.message())? } Value::Null
         }
         "cookies" => { let v = t.core().ok_or_else(gone)?; let mut n = BTreeMap::new(); for c in panels::cookies(&v, "").await { *n.entry(text(|p| unsafe { c.Domain(p) }).trim_start_matches('.').to_string()).or_insert(0) += 1 } n.iter().map(|(k, c)| json!({"site": k, "count": c})).collect() }

@@ -34,7 +34,7 @@ pub fn main() -> i32 {
     if let Err(e) = paths::init(dir.as_deref()) { unsafe { MessageBoxW(None, &HSTRING::from(format!("Starzline couldn't use its folder: {e}")), w!("Starzline"), MB_OK | MB_ICONERROR); } return 1 } let name = channel();
     unsafe {
         // one running copy per profile: links opened from other programs are handed to it
-        let Ok(m) = CreateMutexW(None, true, &HSTRING::from(format!("Local\\{name}"))) else { return 1 }; if GetLastError() == ERROR_ALREADY_EXISTS { if forward(&name, private, &urls) { return 0 } WaitForSingleObject(m, 8000); } let _ = SetCurrentProcessExplicitAppUserModelID(w!("Starzline.Browser")); let _named = CreateMutexW(None, false, w!("StarzlineBrowserRunning")); // the name the installer looks for
+        let Ok(m) = CreateMutexW(None, true, &HSTRING::from(format!("Local\\{name}"))) else { return 1 }; if GetLastError() == ERROR_ALREADY_EXISTS { match forward(&name, private, &urls, m) { Handed::Over => return 0, Handed::Nobody => { WaitForSingleObject(m, 8000); } Handed::Ours => {} } } let _ = SetCurrentProcessExplicitAppUserModelID(w!("Starzline.Browser")); let _named = CreateMutexW(None, false, w!("StarzlineBrowserRunning")); // the name the installer looks for
         if let Err(e) = OleInitialize(None) { log(format!("Windows components: {e}")) }
     }
     let ui = unsafe { GetCurrentThreadId() }; std::panic::set_hook(Box::new(move |i| { log(format!("Unhandled: {i}")); if unsafe { GetCurrentThreadId() } == ui { let _ = std::panic::catch_unwind(|| session::save(false)); } }));
@@ -84,9 +84,37 @@ pub fn set_icons(h: HWND, private: bool) { unsafe {
 
 // ---------- one running copy: links opened from other programs arrive here ----------
 
-fn forward(name: &str, private: bool, urls: &[String]) -> bool {
+enum Handed { /** The running copy took it. */ Over, /** Nothing answered. */ Nobody, /** The running copy was a different version, and has closed to make room. */ Ours }
+/// The program a process was started from.
+fn exe_of(pid: u32) -> Option<String> { unsafe {
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?; let mut b = [0u16; 1024]; let mut n = b.len() as u32; let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n); let _ = CloseHandle(h); r.ok()?; Some(String::from_utf16_lossy(&b[..n as usize]).to_lowercase())
+} }
+/// The browser windows a program has open.
+fn windows_of(pid: u32) -> Vec<HWND> {
+    struct Look(u32, Vec<HWND>);
+    extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL { unsafe {
+        let look = &mut *(l.0 as *mut Look); let mut p = 0; GetWindowThreadProcessId(h, Some(&mut p)); let tool = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+        if p == look.0 && IsWindowVisible(h).as_bool() && !tool && GetWindow(h, GW_OWNER).is_err() && GetWindowTextLengthW(h) > 0 { look.1.push(h) } true.into()
+    } }
+    let mut look = Look(pid, vec![]); let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut look as *mut Look as isize)) }; look.1
+}
+/// Hands over to the copy that's already running. Two versions can't share a profile, so if it's a different one, the person chooses which to use.
+fn forward(name: &str, private: bool, urls: &[String], free: HANDLE) -> Handed {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) }; let mut s = String::from(if private { "private\n" } else { "normal\n" }); for u in urls { let full = std::path::Path::new(u).canonicalize().ok().map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string()); s += &full.unwrap_or_else(|| u.clone()); s.push('\n') }
-    for _ in 0..45 { if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(format!(r"\\.\pipe\{name}")) { return f.write_all(s.as_bytes()).is_ok() } std::thread::sleep(Duration::from_millis(100)) } false
+    for _ in 0..45 { if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(format!(r"\\.\pipe\{name}")) {
+        use std::os::windows::io::AsRawHandle; let mut pid = 0; let known = unsafe { GetNamedPipeServerProcessId(HANDLE(f.as_raw_handle()), &mut pid) }.is_ok(); let other = known && matches!((exe_of(pid), exe_of(std::process::id())), (Some(a), Some(b)) if a != b);
+        if other {
+            let say = |text: PCWSTR, how| unsafe { MessageBoxW(None, text, w!("Starzline"), how | MB_SETFOREGROUND) }; let open = windows_of(pid);
+            // closing several windows one by one would only bring the last one back
+            if open.len() > 1 { say(w!("Another version of Starzline is open with more than one window.\n\nChoose Exit in its menu so all of them are kept, then open this one again."), MB_OK | MB_ICONINFORMATION); return Handed::Over }
+            if say(w!("Another version of Starzline is already open.\n\nClose it and open this one? If it's downloading, or you're in the middle of typing something, finish that first."), MB_YESNO | MB_ICONQUESTION) == IDYES {
+                // the line to it stays open until it has gone, so it isn't told to open anything
+                for h in open { let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }; } let r = unsafe { WaitForSingleObject(free, 30_000) }; if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED { return Handed::Ours }
+                say(w!("The other Starzline is still open. Close it yourself, then try again."), MB_OK | MB_ICONINFORMATION); return Handed::Over
+            }
+        }
+        return if f.write_all(s.as_bytes()).is_ok() { Handed::Over } else { Handed::Nobody }
+    } std::thread::sleep(Duration::from_millis(100)) } Handed::Nobody
 }
 /// This account's number, so that nobody else signed in to the PC can use the pipe.
 fn my_sid() -> Option<String> { unsafe {

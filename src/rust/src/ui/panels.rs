@@ -32,12 +32,14 @@ pub fn delete_cookies(v: &ICoreWebView2, l: &[ICoreWebView2Cookie]) { if l.iter(
 
 pub fn download_status(d: &Download) -> String {
     match d.state.as_str() { "done" => return shell::size(d.total as f64), "cancelled" => return "Cancelled".into(), "failed" => return d.error.clone().filter(|e| !e.is_empty()).unwrap_or_else(|| "Didn't finish".into()), _ => {} }
+    if d.checking() { return format!("{}, finishing", shell::size(d.total as f64)) }
     let mut s = shell::size(d.received as f64); if d.total > 0 { s += &format!(" of {}", shell::size(d.total as f64)) } if d.state == "paused" { return s + ", paused" } if d.speed <= 0.0 { return s }
     let left = if d.total > 0 { (d.total - d.received) as f64 / d.speed } else { 0.0 }; s += &format!(" at {}/s", shell::size(d.speed)); if left < 1.0 { s } else if left >= 3600.0 { s + &format!(", {} h left", (left / 3600.0) as i64) } else if left > 60.0 { s + &format!(", {} min left", (left / 60.0) as i64) } else { s + &format!(", {} s left", left as i64) }
 }
 
 /// The same in fewer words, for the small panel: "2.3/3.8 MB \u{2022} 2 s left".
 fn brief(d: &Download) -> String {
+    if d.checking() { return download_status(d) }
     let (got, all) = (shell::size(d.received as f64), shell::size(d.total as f64)); let unit = |s: &str| s.rsplit(' ').next().unwrap_or("").to_string(); let s = if d.total <= 0 { got } else if unit(&got) == unit(&all) { format!("{}/{all}", got.split(' ').next().unwrap_or("")) } else { format!("{got} of {all}") };
     if d.state == "paused" { return s + " \u{2022} Paused" } if d.speed <= 0.0 || d.total <= 0 { return s } let left = (d.total - d.received).max(0) as f64 / d.speed; s + &if left >= 3600.0 { format!(" \u{2022} {} h left", (left / 3600.0) as i64) } else if left > 60.0 { format!(" \u{2022} {} min left", (left / 60.0) as i64) } else { format!(" \u{2022} {} s left", (left as i64).max(1)) }
 }
@@ -186,7 +188,7 @@ impl Window {
                 let (id, run, done, name) = (&d.id, d.running(), d.state == "done", d.name()); let here = !done || *there.borrow_mut().entry(id.clone()).or_insert_with(|| std::path::Path::new(&d.path).exists());
                 // the row stays lit while the pointer is on its buttons, so nothing flickers on the way across
                 let near = !ui.hot().is_empty() && ui.hot().ends_with(id.as_str()) || ui.focus().ends_with(id.as_str()); let k = ui.glide(&format!("row{id}"), if near { 1.0 } else { 0.0 }, 120.0);
-                let mut acts: Vec<(&'static str, &str, &'static str)> = vec![]; match d.state.as_str() { "active" => acts.extend([("pause", "Pause", "pause"), ("x", "Cancel", "cancel")]), "paused" => acts.extend([("play", "Resume", "resume"), ("x", "Cancel", "cancel")]), "done" if here => acts.extend([("folder", "Show in folder", "folder"), ("external-link", "Open", "launch")]), _ => { if d.can_resume && !done { acts.push(("play", "Resume", "resume")) } acts.push(("x", "Remove from list", "remove")) } }
+                let mut acts: Vec<(&'static str, &str, &'static str)> = vec![]; match d.state.as_str() { "active" if d.checking() => acts.push(("x", "Cancel", "cancel")), "active" => acts.extend([("pause", "Pause", "pause"), ("x", "Cancel", "cancel")]), "paused" => acts.extend([("play", "Resume", "resume"), ("x", "Cancel", "cancel")]), "done" if here => acts.extend([("folder", "Show in folder", "folder"), ("external-link", "Open", "launch")]), _ => { if d.can_resume && !done { acts.push(("play", "Resume", "resume")) } acts.push(("x", "Remove from list", "remove")) } }
                 let (left, side) = (60.0, acts.len() as f32 * 34.0 + 10.0); let room = wide - left - if run { side } else { 18.0 }; let f = font(13.5).bold().line(20.0); let t = layout(&name, f, room, !run, Align::Left); let lines = if run { 20.0 } else { t.size().1.min(40.0) }; let r = Rect::new(0.0, y, wide, lines + if run { 42.0 } else { 32.0 }); y += r.h;
                 if k > 0.0 { ui.pen.fill(r, 0.0, p.hover.fade(k)) } let s = if !here { "Moved or deleted".into() } else if done { format!("{} \u{2022} {}", download_status(&d), shell::ago(d.time)) } else if run { brief(&d) } else { download_status(&d) };
                 let open = done && here; if open { let i = id.clone(); ui.add(El { rect: r, arrow: true, focusable: true, ..act(format!("open{id}"), name.clone(), move || downloads::act(&i, "open")) }); if ui.focus() == format!("open{id}") { ui.pen.outline(r.inset(2.0), 8.0, 2.0, p.accent) } } else { ui.note(&name, Rect::new(left, r.y + 6.0, room, lines)) }

@@ -1,0 +1,14 @@
+// Downloads finish by themselves, programs the engine has doubts about included.
+import { test, before, after } from "node:test"; import assert from "node:assert/strict"; import { createServer } from "node:http"; import { randomBytes } from "node:crypto"; import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"; import { join } from "node:path"; import { Browser, until, sleep } from "./harness.mjs";
+let b, s, at, page, list; const files = { "note.zip": Buffer.concat([Buffer.from("PK\x03\x04"), randomBytes(2 << 20)]), "tool.exe": Buffer.concat([Buffer.from("MZ"), randomBytes(1 << 20)]), "other.exe": Buffer.concat([Buffer.from("MZ"), randomBytes(1 << 20)]) };
+const all = () => b.call(list, "downloads"), item = async n => (await all()).find(d => d.name === n);
+before(async () => {
+  s = createServer((q, r) => { const n = q.url.slice(1), f = files[n]; if (!f) { r.writeHead(200, { "content-type": "text/html" }); return r.end("<title>Files</title>" + Object.keys(files).map(n => `<p><a id="${n.split(".")[0]}" href="/${n}">${n}</a>`).join("")); } r.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${n}"`, "content-length": f.length }); r.end(f); }); await new Promise(r => s.listen(0, "127.0.0.1", r)); at = `http://127.0.0.1:${s.address().port}/`;
+  b = await new Browser().start([at + "home"]); page = await b.page("/home"); b.open("starzline://downloads"); list = await b.page("starzline://downloads"); await sleep(500); await b.ui("keys", { keys: "ctrl+1" });
+});
+after(async () => { await b?.stop().catch(() => {}); b?.clean(); s.closeAllConnections(); s.close(); });
+const done = async (n, ms = 9000) => { const t = Date.now(); await page.click("#" + n.split(".")[0]); const d = await until(async () => { const d = await item(n); return d?.state === "done" && d; }, n + " to finish", ms); assert.equal(statSync(join(b.dir, n)).size, files[n].length); return { ...d, took: Date.now() - t }; };
+test("an ordinary file finishes by itself", async () => { await done("note.zip"); });
+test("a program nobody knows finishes too, and Windows can still tell it came from the internet", async () => { const d = await done("tool.exe"); assert.ok(d.took < 5000, "took " + d.took + " ms"); assert.ok(readFileSync(join(b.dir, "tool.exe")).equals(files["tool.exe"])); assert.match(readFileSync(join(b.dir, "tool.exe") + ":Zone.Identifier", "utf8"), /ZoneId=3/); });
+test("several in a row all finish and leave no scraps", async () => { await done("other.exe"); await sleep(1500); assert.deepEqual(readdirSync(b.dir).filter(f => /\.part|crdownload/.test(f)), []); for (const n of Object.keys(files)) assert.ok(existsSync(join(b.dir, n)), n); });
+test("nothing went wrong behind the scenes", () => assert.equal(b.log().trim(), ""));

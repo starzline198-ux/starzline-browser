@@ -1,0 +1,17 @@
+# Testing
+
+Tests run the real, built program with a throwaway profile. Web pages are driven through the engine's debugging port and the native window through Windows UI Automation, on a separate invisible desktop so they never touch your screen or keyboard (`VISIBLE=1` shows them).
+
+| File | Covers |
+|---|---|
+| `tests/unit` | Addresses and searches, settings limits, damaged files, bookmarks, history, safe file names, Orb's files, import from a real Chrome profile and a Firefox database |
+| `browsing` | Navigation, tabs, shortcuts, pop-ups, website isolation, bookmarks, downloads, tab strip |
+| `session` | Restore, page crash, killed program, crash offer, private windows leaving nothing on disk |
+| `memory`, `memory-auto` | Figures against Windows' own, suspend and return, unsent typing, automatic sleep |
+| `orb` | Collecting, files, forms, approvals, refusals, passwords; the AI is a stand-in |
+| `shield` | Ads and trackers blocked, own files allowed, Google sign-in opens |
+
+Import fixtures: `node tests/unit/fixtures.mjs <empty folder>`.
+
+## Not automated
+Looks (use `tools/tour.mjs`), dragging tabs with a real mouse, camera and microphone, printing, several screens with different scaling, and Orb with a real AI model.

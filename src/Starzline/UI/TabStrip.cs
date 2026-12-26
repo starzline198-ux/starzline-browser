@@ -19,15 +19,17 @@ namespace Starzline.UI
         const double Max = 228, Min = 78, PinnedWidth = 42, Gap = 3;
         readonly MainWindow window; readonly Dictionary<BrowserTab, TabView> views = new Dictionary<BrowserTab, TabView>();
         double scroll, contentWidth, frozenWidth; TabView dragging; double grab, startX; bool moved;
-        public double ContentWidth => contentWidth;
+        DateTime movingUntil; public double ContentWidth => contentWidth;
+        /// <summary>The width tabs are being held at while the pointer is closing several in a row, or 0.</summary>
+        public double HeldWidth => frozenWidth; public event Action Released;
         public event Action LaidOut;
 
         public TabStrip(MainWindow w)
         {
             window = w; ClipToBounds = true; Background = Brushes.Transparent; AutomationProperties.SetName(this, "Tabs");
-            SizeChanged += (s, e) => Arrange(0);
+            SizeChanged += (s, e) => Arrange(DateTime.UtcNow < movingUntil ? 120 : 0); // don't cut short a tab that is still sliding
             MouseWheel += (s, e) => { scroll -= e.Delta * .6; Arrange(120); e.Handled = true; };
-            MouseLeave += (s, e) => { if (frozenWidth > 0) { frozenWidth = 0; Arrange(160); } };
+            MouseLeave += (s, e) => { if (frozenWidth > 0) { frozenWidth = 0; Released?.Invoke(); Arrange(160); } };
         }
 
         // screen readers get the tabs in the order they appear, not the order they were made
@@ -67,7 +69,7 @@ namespace Starzline.UI
 
         public void Arrange(int ms, BrowserTab reveal = null)
         { (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(this))?.InvalidatePeer();
-            if (ActualWidth <= 0) return; var w = frozenWidth > 0 ? Math.Min(frozenWidth, TabWidth()) : TabWidth(); double x = 0; var spots = new List<(TabView v, double x, double w)>();
+            if (ActualWidth <= 0) return; if (ms > 0) movingUntil = DateTime.UtcNow.AddMilliseconds(ms); var w = frozenWidth > 0 ? Math.Min(frozenWidth, TabWidth()) : TabWidth(); double x = 0; var spots = new List<(TabView v, double x, double w)>();
             foreach (var t in window.Tabs) { if (!views.TryGetValue(t, out var v)) continue; var tw = t.Pinned ? PinnedWidth : w; spots.Add((v, x, tw)); x += tw + Gap; }
             contentWidth = Math.Max(0, x - Gap); var over = Math.Max(0, contentWidth - ActualWidth);
             if (reveal != null) { var s = spots.FirstOrDefault(q => q.v.Tab == reveal); if (s.v != null) { if (s.x < scroll) scroll = s.x; else if (s.x + s.w > scroll + ActualWidth) scroll = s.x + s.w - ActualWidth; } }

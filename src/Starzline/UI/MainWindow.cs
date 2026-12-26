@@ -51,8 +51,8 @@ namespace Starzline.UI
             var badge = new Border { Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed, CornerRadius = new CornerRadius(9), Height = 26, Padding = new Thickness(9, 0, 11, 0), Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Icon("eye-off", 14, "Accent"), new TextBlock { Text = "Private", Margin = new Thickness(7, 0, 0, 0), FontSize = 12, VerticalAlignment = VerticalAlignment.Center }.Res(TextBlock.ForegroundProperty, "Accent") } } }.Res(Border.BackgroundProperty, "Field");
             var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { badge, search } }; Grid.SetColumn(plus, 1); Grid.SetColumn(right, 3); Grid.SetColumn(captions, 4);
             foreach (UIElement e in new UIElement[] { strip, plus, right, captions }) { WindowChrome.SetIsHitTestVisibleInChrome(e, true); tabs.Children.Add(e); }
-            void FitStrip() { var room = Math.Max(60, tabs.ActualWidth - right.ActualWidth - captions.ActualWidth - plus.ActualWidth - 50); var want = Tabs.Count(t => t.Pinned) * 45 + Tabs.Count(t => !t.Pinned) * 231; strip.Width = Math.Min(room, Math.Max(want, 60)); }
-            tabs.SizeChanged += (s, e) => FitStrip(); right.SizeChanged += (s, e) => FitStrip(); fitStrip = FitStrip;
+            void FitStrip() { var room = Math.Max(60, tabs.ActualWidth - right.ActualWidth - captions.ActualWidth - plus.ActualWidth - 50); var want = Tabs.Count(t => t.Pinned) * 45 + Tabs.Count(t => !t.Pinned) * (strip.HeldWidth > 0 ? strip.HeldWidth + 3 : 231); strip.Width = Math.Min(room, Math.Max(want, 60)); }
+            tabs.SizeChanged += (s, e) => FitStrip(); right.SizeChanged += (s, e) => FitStrip(); fitStrip = FitStrip; strip.Released += FitStrip;
 
             // --- toolbar
             back = Tool("arrow-left", "Back", () => Run("back"), "back"); forward = Tool("arrow-right", "Forward", () => Run("forward"), "forward"); reload = Tool("rotate-cw", "Reload", () => Run(ActiveTab.Loading ? "stop" : "reload"), "reload"); reloadIcon = (Path)reload.Content; home = Tool("house", "Home", () => Run("home"), "home");
@@ -211,7 +211,7 @@ namespace Starzline.UI
             var i = Tabs.IndexOf(t); if (i < 0) return;
             if (Tabs.Count == 1) { Remember(t, i); Close(); return; }
             Remember(t, i); if (ActiveTab == t) { var next = t.OpenedByPage && i > 0 ? Tabs[i - 1] : i + 1 < Tabs.Count ? Tabs[i + 1] : Tabs[i - 1]; Tabs.RemoveAt(i); Activate(next); } else Tabs.RemoveAt(i);
-            t.Changed -= OnTab; strip.Remove(t, byMouse); if (!byMouse) { fitStrip(); }
+            t.Changed -= OnTab; strip.Remove(t, byMouse); fitStrip(); // the + button follows the last tab
             if (t.ActiveDownloads > 0) { t.Hide(); orphans.Add(t); } else t.Dispose(); // a closed tab's download carries on
             Session.Changed();
         }

@@ -18,10 +18,9 @@ $A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]; $C
 function Tops { $A::RootElement.FindAll($T::Children, (New-Object $C $A::ProcessIdProperty, $ProcessId)) }
 function Mains { Tops | Where-Object { $_.Current.Name -match 'Starzline' } }
 # walks only our own controls, never into web content
-$notText = New-Object Windows.Automation.NotCondition (New-Object $C $A::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
-function Find($name, $prop, [switch]$control) { $c = New-Object $C $prop, $name; if ($control) { $c = New-Object Windows.Automation.AndCondition $c, $notText, (New-Object Windows.Automation.NotCondition (New-Object $C $A::ClassNameProperty, 'StarzlineTab')) } foreach ($w in Tops) { $e = Dig $w $c 0; if ($e) { return $e } }; $null }
+function Find($name, $prop, [switch]$control) { $c = New-Object $C $prop, $name; foreach ($w in Tops) { $e = Dig $w $c $control; if ($e) { return $e } }; $null }
 $walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automation.PropertyCondition $A::FrameworkIdProperty, 'WPF')
-function Dig($e, $c, $d) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen) { return $n }; $r = Dig $n $c ($d+1); if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
+function Dig($e, $c, $control) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen -and (-not $control -or ($n.Current.ClassName -ne 'StarzlineTab' -and $n.Current.ControlType -ne [Windows.Automation.ControlType]::Text))) { return $n }; $r = Dig $n $c $control; if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
 function All($e, $out) { $n = $walker.GetFirstChild($e); while ($n) { try { $out.Add($n) | Out-Null; All $n $out } catch {}; $n = $walker.GetNextSibling($n) } }
 function Need($m) { for ($i=0; $i -lt 20; $i++) { $e = if ($m.id) { Find $m.id $A::AutomationIdProperty } else { Find $m.name $A::NameProperty }; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "no control: $($m.id)$($m.name)" }
 $vk=@{ctrl=0x11;shift=0x10;alt=0x12;tab=9;enter=13;esc=27;f11=0x7A;f5=0x74;left=0x25;right=0x27;del=0x2E;down=0x28}
@@ -29,9 +28,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   $r = @{ ok = $true }
   try { $m = $line | ConvertFrom-Json
     switch ($m.do) {
-      'click' { $e = if ($m.name) { Find $m.name $A::NameProperty -control }; if (-not $e) { $e = Need $m }; $p=$null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select() } elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) { $p.Expand() } else { throw 'not clickable' } }
+      'click' { $e = if ($m.name) { Find $m.name $A::NameProperty -control }; if (-not $e) { $e = Need $m }; $p=$null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select() } elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) { $p.Expand() } else { throw "not clickable: $($e.Current.ClassName) $($e.Current.ControlType.ProgrammaticName)" } }
       'has' { $r.v = [bool](Find $m.name $A::NameProperty) }
       'enabled' { $r.v = (Need $m).Current.IsEnabled }
+      'left' { $r.v = [int]$(if ($m.control) { Find $m.name $A::NameProperty -control } else { Need $m }).Current.BoundingRectangle.Left }
       'value' { $r.v = (Need $m).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
       'set' { $e = Need $m; [U]::SetForegroundWindow([IntPtr](Mains | Select-Object -First 1).Current.NativeWindowHandle) | Out-Null; $e.SetFocus(); $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($m.text) }
       'tabs' { $l = New-Object Collections.ArrayList; foreach ($w in Tops) { All $w $l }; $r.v = @($l | Where-Object { $_.Current.ClassName -eq 'StarzlineTab' } | ForEach-Object { @{ name=$_.Current.Name; state=$_.Current.ItemStatus; on=$_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } }) }

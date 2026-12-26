@@ -1,0 +1,8 @@
+import { button, call, dialog, empty, h, icon, iconButton, oops, page, show, toggle } from "./ui.js";
+interface Ext { id: string; name: string; on: boolean; popup: string }
+const list = h("div", { class: "list" });
+async function load() {
+  const all = await call<Ext[]>("extensions"); list.replaceChildren(...all.map(x => h("div", { class: "item", style: { minHeight: "54px" } }, icon("puzzle", 20), h("span", { class: "main" }, h("span", { class: "t" }, x.name)), x.popup && x.on ? button("Open", () => void call("extensions.open", { id: x.id })) : null, iconButton("trash-2", "Remove", async () => { if (await dialog("Remove " + x.name + "?", [h("p", { class: "soft" }, "Its data will be deleted from Starzline.")], [["", "Cancel"], ["ok", "Remove", "primary"]]) === "ok") { await call("extensions.remove", { id: x.id }).catch(oops); await load(); } }), toggle(x.on, x.name, on => void call("extensions.toggle", { id: x.id, on }).catch(oops)))));
+  if (!all.length) list.append(empty("No extensions", "Shield, the ad and tracker blocker, is already built in. You can add others from a folder."));
+}
+show(page("Extensions", [button("Add from a folder", async () => { try { if (await call("extensions.add")) await load(); } catch (e) { oops(e); } }, "", "folder-plus")], list, h("p", { class: "soft", style: { margin: "26px 12px", maxWidth: "66ch" } }, "The Chrome Web Store can't install into Starzline, because the engine it's built on doesn't support it. Extensions that are offered as a download can be unzipped and added here. Each one uses memory, and can read the pages you visit, so only add ones you trust."))); await load();

@@ -1,0 +1,12 @@
+import { button, call, empty, h, icon, iconButton, page, searchBox, show } from "./ui.js";
+interface Item { id: string; name: string; url: string; state: string; time: number; canResume: boolean; status: string; done: number; site: string }
+let text = "", timer = 0; const list = h("div", { class: "list" });
+async function load() {
+  clearTimeout(timer); const all = await call<Item[]>("downloads"), some = all.filter(d => (d.name + d.site).toLowerCase().includes(text.toLowerCase())), act = async (id: string, action: string) => { await call("downloads.do", { id, action }); await load(); };
+  list.replaceChildren(...some.map(d => h("div", { class: "item", style: { minHeight: "58px" } }, icon(d.state === "failed" ? "circle-alert" : "file", 20), h("div", { class: "grow" }, d.state === "done" ? h("button", { class: "clip", type: "button", title: "Open file", style: { border: "0", background: "none", padding: "0", display: "block", maxWidth: "100%" }, on: { click: () => void act(d.id, "open") } }, d.name) : h("div", { class: "clip" }, d.name), h("div", { class: "soft clip", style: { fontSize: "13px" } }, d.status + (d.site ? " from " + d.site : ""))),
+    d.state === "active" || d.state === "paused" ? h("span", { class: "meter", role: "progressbar", "aria-valuenow": String(Math.round(d.done * 100)) }, h("i", { style: { width: d.done * 100 + "%" } })) : null,
+    h("span", { class: "acts stay" }, d.state === "active" ? iconButton("pause", "Pause", () => void act(d.id, "pause")) : null, d.state === "paused" || d.state === "failed" && d.canResume ? iconButton("play", "Resume", () => void act(d.id, "resume")) : null, d.state === "active" || d.state === "paused" ? iconButton("x", "Cancel", () => void act(d.id, "cancel")) : [iconButton("folder", "Show in folder", () => void act(d.id, "folder")), iconButton("x", "Remove from list", () => void act(d.id, "remove"))].reduce((f, b) => (f.append(b), f), h("span", { class: "row", style: { gap: "0" } }))))));
+  if (!some.length) list.append(text ? empty("No downloads match", "Try a different word.") : empty("No downloads yet", "Files you save from the web will be listed here."));
+  if (all.some(d => d.state === "active")) timer = setTimeout(load, 700); // only while something is running
+}
+show(page("Downloads", [searchBox("Search downloads", v => { text = v; void load(); }), button("Clear finished", async () => { await call("downloads.clear"); await load(); })], list)); await load(); addEventListener("focus", () => void load());

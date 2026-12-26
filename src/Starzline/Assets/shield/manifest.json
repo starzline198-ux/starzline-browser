@@ -1,0 +1,18 @@
+{
+ "manifest_version": 3,
+ "name": "Starzline Shield",
+ "version": "1.0.0",
+ "description": "Blocks ads and trackers. Rules from EasyList and EasyPrivacy (easylist.to), used under CC BY-SA 3.0.",
+ "permissions": [
+  "declarativeNetRequest"
+ ],
+ "declarative_net_request": {
+  "rule_resources": [
+   {
+    "id": "shield",
+    "enabled": true,
+    "path": "rules.json"
+   }
+  ]
+ }
+}

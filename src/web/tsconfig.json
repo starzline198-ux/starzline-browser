@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ES2022", "moduleResolution": "bundler", "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": [],
+    "strict": true, "noUnusedLocals": true, "noImplicitReturns": true, "noFallthroughCasesInSwitch": true,
+    "rootDir": "ts", "outDir": "out", "removeComments": true, "skipLibCheck": true
+  },
+  "include": ["ts/*.ts"]
+}

@@ -1,0 +1,45 @@
+# Drives the native half of Starzline through Windows UI Automation. Reads one JSON command per line, answers one JSON line.
+param([int]$ProcessId)
+[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class U { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int p); 
+ [DllImport("user32.dll")] static extern bool AttachThreadInput(int a, int b, bool on); [DllImport("kernel32.dll")] static extern int GetCurrentThreadId(); [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s); [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, int m, IntPtr w, IntPtr l, int f, int t, out IntPtr r); [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(int t, ref GI i); [DllImport("user32.dll")] static extern uint MapVirtualKey(uint k, uint t);
+ [StructLayout(LayoutKind.Sequential)] struct GI { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public int l, t, r, b; }
+ // A hidden desktop gets no hardware input, so set the key state on the threads involved and post the key to whatever has focus.
+ public static string Press(IntPtr top, byte[] mods, byte key) {
+   int p, t = GetWindowThreadProcessId(top, out p), me = GetCurrentThreadId(); var g = new GI(); g.cb = Marshal.SizeOf(g); GetGUIThreadInfo(t, ref g); var f = g.focus == IntPtr.Zero ? top : g.focus; int ft = GetWindowThreadProcessId(f, out p);
+   AttachThreadInput(me, t, true); if (ft != t) AttachThreadInput(me, ft, true); var s = new byte[256]; foreach (var m in mods) { s[m] = 0x80; if (m == 0x11) s[0xA2] = 0x80; if (m == 0x10) s[0xA0] = 0x80; if (m == 0x12) s[0xA4] = 0x80; } SetKeyboardState(s); bool alt = Array.IndexOf(mods, (byte)0x12) >= 0; long l = 1L + ((long)MapVirtualKey(key, 0) << 16) + (key >= 0x21 && key <= 0x2E ? 1L << 24 : 0L) + (alt ? 1L << 29 : 0L); IntPtr r;
+   PostMessage(f, alt ? 0x104 : 0x100, (IntPtr)key, (IntPtr)l); SendMessageTimeout(top, 0, IntPtr.Zero, IntPtr.Zero, 0, 2000, out r); System.Threading.Thread.Sleep(120); SendMessageTimeout(top, 0, IntPtr.Zero, IntPtr.Zero, 0, 2000, out r); PostMessage(f, alt ? 0x105 : 0x101, (IntPtr)key, (IntPtr)(l + 0xC0000000L)); System.Threading.Thread.Sleep(20); SetKeyboardState(new byte[256]); if (ft != t) AttachThreadInput(me, ft, false); AttachThreadInput(me, t, false); return "ok"; } }
+'@
+[U]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null
+$A=[Windows.Automation.AutomationElement]; $T=[Windows.Automation.TreeScope]; $C=[Windows.Automation.PropertyCondition]
+function Tops { $A::RootElement.FindAll($T::Children, (New-Object $C $A::ProcessIdProperty, $ProcessId)) }
+function Mains { Tops | Where-Object { $_.Current.Name -match 'Starzline' } }
+# walks only our own controls, never into web content
+function Find($name, $prop) { $c = New-Object $C $prop, $name; foreach ($w in Tops) { $e = Dig $w $c 0; if ($e) { return $e } }; $null }
+$walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automation.PropertyCondition $A::FrameworkIdProperty, 'WPF')
+function Dig($e, $c, $d) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen) { return $n }; $r = Dig $n $c ($d+1); if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
+function All($e, $out) { $n = $walker.GetFirstChild($e); while ($n) { try { $out.Add($n) | Out-Null; All $n $out } catch {}; $n = $walker.GetNextSibling($n) } }
+function Need($m) { for ($i=0; $i -lt 20; $i++) { $e = if ($m.id) { Find $m.id $A::AutomationIdProperty } else { Find $m.name $A::NameProperty }; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "no control: $($m.id)$($m.name)" }
+$vk=@{ctrl=0x11;shift=0x10;alt=0x12;tab=9;enter=13;esc=27;f11=0x7A;f5=0x74;left=0x25;right=0x27;del=0x2E;down=0x28}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $r = @{ ok = $true }
+  try { $m = $line | ConvertFrom-Json
+    switch ($m.do) {
+      'click' { $e = Need $m; $p=$null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)) { $p.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$p)) { $p.Select() } elseif ($e.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$p)) { $p.Expand() } else { throw 'not clickable' } }
+      'has' { $r.v = [bool](Find $m.name $A::NameProperty) }
+      'enabled' { $r.v = (Need $m).Current.IsEnabled }
+      'value' { $r.v = (Need $m).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+      'set' { $e = Need $m; [U]::SetForegroundWindow([IntPtr](Mains | Select-Object -First 1).Current.NativeWindowHandle) | Out-Null; $e.SetFocus(); $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($m.text) }
+      'tabs' { $l = New-Object Collections.ArrayList; foreach ($w in Tops) { All $w $l }; $r.v = @($l | Where-Object { $_.Current.ClassName -eq 'StarzlineTab' } | ForEach-Object { @{ name=$_.Current.Name; state=$_.Current.ItemStatus; on=$_.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected } }) }
+      'names' { $l = New-Object Collections.ArrayList; foreach ($w in Tops) { All $w $l }; $r.v = @($l | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) }
+      'windows' { $r.v = @(Mains | ForEach-Object { $_.Current.Name }) }
+      'keys' { $h = [IntPtr](Mains | Where-Object { -not $m.window -or $_.Current.Name -match $m.window } | Select-Object -First 1).Current.NativeWindowHandle; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 60
+        $ks = @($m.keys.ToLower().Split('+') | ForEach-Object { if ($vk[$_]) { [byte]$vk[$_] } else { [byte][char]$_.ToUpper() } }); $mods = [byte[]]@($ks | Select-Object -SkipLast 1); if ($ks.Count -eq 1) { $mods = [byte[]]@() }; [U]::Press($h, $mods, $ks[-1]) | Out-Null }
+      'close' { foreach ($w in Mains) { if (-not $m.window -or $w.Current.Name -match $m.window) { $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); break } } }
+      default { throw 'unknown' } } }
+  catch { $r = @{ ok = $false; error = "$($_.Exception.Message)" } }
+  [Console]::Out.WriteLine(($r | ConvertTo-Json -Compress -Depth 4))
+}

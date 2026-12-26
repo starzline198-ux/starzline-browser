@@ -1,0 +1,16 @@
+{
+  "name": "starzline-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "icons": "node tools/gen-icons.mjs",
+    "web": "tsc -p src/web/tsconfig.json",
+    "typecheck": "tsc -p src/web/tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "lucide-static": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}

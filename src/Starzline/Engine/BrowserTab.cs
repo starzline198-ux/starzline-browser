@@ -239,7 +239,7 @@ namespace Starzline.Engine
 
         public void Reload(bool hard = false)
         {
-            if (Core == null) { Window.Activate(this); return; }
+            if (Core == null) { if (State == TabState.Crashed) State = TabState.Suspended; Window.Activate(this); return; }
             if (hard) Core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}"); else Core.Reload();
         }
         public void Stop() => Core?.Stop();

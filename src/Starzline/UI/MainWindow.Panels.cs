@@ -119,7 +119,7 @@ namespace Starzline.UI
         }
 
         // ---------- downloads ----------
-        FloatingPanel downloadsPanel; StackPanel downloadsList; DateTime lastDraw;
+        FloatingPanel downloadsPanel; StackPanel downloadsList;
         void ShowDownloads()
         {
             if (WindowState == WindowState.Minimized || full) return; downloadsPanel = Panel(370); downloadsList = new StackPanel(); var all = Btn("See all downloads", () => { CloseFloating(); OpenInternal("downloads"); }); all.Margin = new Thickness(6, 8, 6, 4); all.HorizontalAlignment = HorizontalAlignment.Left;

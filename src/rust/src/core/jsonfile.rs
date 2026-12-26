@@ -5,6 +5,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{REPLACE_FILE_FLAGS, ReplaceFileW};
+use serde_json::{Map, Value};
 use windows::core::HSTRING;
 
 pub struct JsonFile<T: 'static> { path: PathBuf, delay: u32, value: RefCell<T>, timer: Cell<Option<Timer>>, before: RefCell<Option<Box<dyn Fn(&mut T)>>> }
@@ -12,7 +13,7 @@ pub struct JsonFile<T: 'static> { path: PathBuf, delay: u32, value: RefCell<T>, 
 impl<T: Serialize + DeserializeOwned + Default + 'static> JsonFile<T> {
     /// There are only a handful of these and they live as long as the program.
     pub fn open(path: PathBuf, delay: u32) -> &'static Self {
-        let value = read(&path).or_else(|| read(&suffixed(&path, ".bak"))).unwrap_or_default();
+        let value = read(&path).or_else(|| read(&suffixed(&path, ".bak"))).or_else(|| salvage(&path)).unwrap_or_default();
         Box::leak(Box::new(Self { path, delay, value: RefCell::new(value), timer: Cell::new(None), before: RefCell::new(None) }))
     }
     pub fn get(&self) -> Ref<'_, T> { self.value.borrow() }
@@ -36,8 +37,13 @@ impl<T: Serialize + DeserializeOwned + Default + 'static> JsonFile<T> {
 }
 
 fn suffixed(p: &Path, s: &str) -> PathBuf { let mut o = p.as_os_str().to_owned(); o.push(s); o.into() }
-fn read<T: DeserializeOwned>(p: &Path) -> Option<T> {
-    let b = std::fs::read(p).ok()?;
-    let b = b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b);
-    serde_json::from_slice(b).map_err(|e| log(format!("Reading {}: {e}", p.display()))).ok()
+fn parse(p: &Path) -> Option<Value> {
+    let b = std::fs::read(p).ok()?; let mut v = serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).map_err(|e| log(format!("Reading {}: {e}", p.display()))).ok()?; drop_nulls(&mut v); Some(v)
+}
+/// The first version wrote null for "nothing here".
+fn drop_nulls(v: &mut Value) { match v { Value::Object(m) => { m.retain(|_, x| !x.is_null()); for x in m.values_mut() { drop_nulls(x) } } Value::Array(l) => for x in l { drop_nulls(x) }, _ => {} } }
+fn read<T: DeserializeOwned>(p: &Path) -> Option<T> { serde_json::from_value(parse(p)?).map_err(|e| log(format!("Reading {}: {e}", p.display()))).ok() }
+/// Last resort: everything that makes sense, without the parts that don't, so one odd value doesn't cost the rest.
+fn salvage<T: DeserializeOwned>(p: &Path) -> Option<T> {
+    let Value::Object(all) = parse(p)? else { return None }; let mut good = Map::new(); for (k, v) in all { good.insert(k.clone(), v); if serde_json::from_value::<T>(Value::Object(good.clone())).is_err() { good.remove(&k); } } serde_json::from_value(Value::Object(good)).ok()
 }

@@ -6,7 +6,7 @@ use super::popup::{self, Kind, Place, Popup};
 use super::surface::{El, Ui, act};
 use super::window::Window;
 use crate::core::{bookmarks, commands::keys_for, downloads::{self, Item as Download}, omnibox, settings, shell};
-use crate::engine::{com::{get, h, text}, env, tab::{State, Tab}};
+use crate::engine::{com::{get, h, text}, env, shield, tab::{State, Tab}};
 use crate::{app, ask, exec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -91,7 +91,7 @@ impl Window {
         let Some(t) = self.active() else { return }; let url = t.address(); let Some(v) = t.core().filter(|_| omnibox::is_web_url(&url)) else { return }; let host = omnibox::host_of(&url); let bad = t.bad_certificate.borrow().as_ref() == Some(&host); let secure = url.starts_with("https:") && !bad; type Row = (&'static str, String, &'static str, Rc<dyn Fn()>); let rows: Rc<RefCell<Vec<Row>>> = Default::default();
         if !self.private {
             let (on, off) = { let s = settings::cur(); (s.shield, s.shield_off.contains(&host)) }; let (t1, h1) = (t.clone(), host.clone());
-            rows.borrow_mut().push(("shield", format!("Shield: {}", if !on { "off everywhere" } else if off { "off for this site" } else { "blocking ads and trackers" }), if !on { "" } else if off { "Turn on" } else { "Turn off" }, Rc::new(move || { popup::close_all(); { let mut s = settings::edit(); if off { s.shield_off.retain(|x| *x != h1) } else { s.shield_off.push(h1.clone()) } } settings::touch("shieldOff"); let t = t1.clone(); exec::after(900, move || t.reload(false)); })))
+            rows.borrow_mut().push(("shield", format!("Shield: {}", if !on { "off everywhere" } else if off { "off for this site" } else if !shield::working() { "couldn't start" } else { "blocking ads and trackers" }), if !on { "" } else if off { "Turn on" } else { "Turn off" }, Rc::new(move || { popup::close_all(); { let mut s = settings::edit(); if off { s.shield_off.retain(|x| *x != h1) } else { s.shield_off.push(h1.clone()) } } settings::touch("shieldOff"); let t = t1.clone(); exec::after(900, move || t.reload(false)); })))
         }
         let (r, name) = (rows.clone(), host.clone()); let Some(p) = self.panel("site", Place::Left, move |ui, _| {
             let wide = 346.0; let p = ui.p; ui.line(&name, Rect::new(16.0, 14.0, wide - 32.0, 20.0), font(14.0).bold(), p.text); ui.note(&name, Rect::new(16.0, 14.0, wide - 32.0, 20.0)); let mut y = 44.0; ui.pen.icon(if secure { "lock" } else { "triangle-alert" }, Rect::new(16.0, y, 16.0, 18.0), 16.0, if secure { p.accent_text } else { p.danger });

@@ -76,7 +76,8 @@ impl Drop for Edit { fn drop(&mut self) { unsafe { EDITS.with(|m| m.borrow_mut()
 /// Rubs out the word before the cursor.
 fn erase_word(e: &Edit) { let (a, b) = e.selection(); if a == b { let t: Vec<u16> = e.text().encode_utf16().collect(); let mut i = a.min(t.len()); let blank = |c: u16| char::from_u32(c as u32).is_some_and(char::is_whitespace); while i > 0 && blank(t[i - 1]) { i -= 1 } while i > 0 && !blank(t[i - 1]) { i -= 1 } e.select(i, a) } let s = wide(""); e.send(EM_REPLACESEL, 1, s.as_ptr() as isize); }
 
-extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT { unsafe {
+extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT { crate::exec::guard(|| handle(h, m, w, l)).unwrap_or_default() }
+fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
     let Some(e) = find(h) else { return DefSubclassProc(h, m, w, l) };
     match m {
         WM_KEYDOWN | WM_SYSKEYDOWN => {

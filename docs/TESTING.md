@@ -4,7 +4,7 @@ Tests run the real, built program with a throwaway profile. Web pages are driven
 
 | File | Covers |
 |---|---|
-| `tests/unit` | Addresses and searches, settings limits, damaged files, bookmarks, history, safe file names, Orb's files, import from a real Chrome profile and a Firefox database |
+| Unit tests, beside the code (`bash tools/rust.sh test`) | Addresses and searches, settings limits, damaged files, bookmarks, history, safe file names, Orb's files, import from a real Chrome profile and a Firefox database |
 | `browsing` | Navigation, tabs, shortcuts, pop-ups, website isolation, bookmarks, downloads, tab strip |
 | `session` | Restore, page crash, killed program, crash offer, private windows leaving nothing on disk |
 | `memory`, `memory-auto` | Figures against Windows' own, suspend and return, unsent typing, automatic sleep |

@@ -2,8 +2,10 @@
 
 ## Why this stack
 - **WebView2 (Chromium).** Sites work as they do in Chrome, and Microsoft keeps the engine patched on every PC. Nothing to bundle, so the installer stays small and security fixes don't wait for us.
-- **C# and WPF on .NET Framework 4.8.** Already in Windows 10 and 11, so there is no runtime to install. The web views are attached straight to the window (`CoreWebView2Controller`), which avoids the heavier WPF control.
-- **Not Rust, not Electron.** Measured with five real sites open, our own code was 54 MB of 1,270 MB; the rest is the engine and the pages, which a Rust shell would need too. Electron would bundle a second Chromium and add a Node process.
+- **Rust, with no interface framework.** The program is one exe with nothing to install. It draws its own window with Direct2D and DirectWrite, which are part of Windows, and uses native text boxes for typing.
+- **Not Electron.** That would bundle a second Chromium and add a Node process.
+
+The first version was C# and WPF (tag `csharp-1.0.0`). `PORTING.md` says what changed. The web engine and the pages use most of the memory in either version.
 
 ## Processes
 One `Starzline.exe` per person, with a named pipe that receives links from later launches. WebView2 runs the browser, GPU, network and page processes. Pages from different sites are isolated from each other by Chromium as usual.
@@ -11,16 +13,20 @@ One `Starzline.exe` per person, with a named pipe that receives links from later
 ## The parts
 | Part | Job |
 |---|---|
-| `App` | Start, single copy, session restore, crash offer |
-| `Core/Omnibox` | Is it an address or a search? |
-| `Core/JsonFile` | Settings, bookmarks, downloads and session: written to a temporary file, swapped in, previous version kept as `.bak` |
-| `Core/History` | SQLite, through the copy that ships with Windows |
-| `Engine/BrowserTab` | One tab and its life: live, frozen, suspended, crashed |
-| `Engine/InternalPages` | Serves `starzline://` pages from inside the program with a strict content policy |
-| `Engine/Bridge` | The only door from those pages to the program: a fixed list of commands, a shorter one in private windows |
-| `Engine/BrowserEngine` | Starts the engine and loads Shield |
-| `Memory/*` | Measuring, and putting tabs to sleep |
-| `Ai/*` | Orb: the conversation loop, its hands on the page, and its files |
+| `app.rs` | Start, single copy, session restore, crash offer, the list of windows |
+| `exec.rs`, `events.rs` | Everything runs on one interface thread: small tasks, timers, news of changes |
+| `core/omnibox.rs` | Is it an address or a search? |
+| `core/jsonfile.rs` | Settings, bookmarks, downloads and session: written to a temporary file, swapped in, previous version kept as `.bak` |
+| `core/history.rs` | SQLite, through the copy that ships with Windows |
+| `engine/tab.rs` | One tab and its life: live, frozen, suspended, crashed |
+| `engine/pages.rs` | Serves `starzline://` pages from inside the program with a strict content policy |
+| `engine/bridge.rs` | The only door from those pages to the program: a fixed list of commands, a shorter one in private windows |
+| `engine/env.rs`, `shield.rs` | Starts the engine and loads Shield |
+| `engine/measure.rs`, `lifecycle.rs` | Measuring, and putting tabs to sleep |
+| `ai/*` | Orb: the conversation loop, its hands on the page, and its files |
+| `ui/surface.rs` | One drawn window. A function draws it and lists its controls; that list answers the mouse, the keyboard and screen readers |
+| `ui/window.rs` | The browser window and what each command does |
+| `ui/uia.rs` | Tells screen readers (and the tests) what's on screen |
 
 ## How a tab sleeps
 1. **Freeze** after 60 seconds in the background: scripts stop and Windows may take the page's memory. Coming back is instant.
@@ -37,4 +43,4 @@ Never: the tab you're looking at, tabs playing sound, downloading, using the cam
 - Shield is a set of rules the engine applies. It contains no code and can't read pages.
 
 ## Orb
-A loop: the conversation goes to an OpenAI-compatible provider, which replies with text or a tool call. Each action returns the page as it is afterwards, which saves a round trip per step. Lists and tables are collected by code on the PC and saved from there, so the model never retypes rows. The approval step sits in `Agent.MayAsync`, where a page or a model can't talk its way round it.
+A loop: the conversation goes to an OpenAI-compatible provider, which replies with text or a tool call. Each action returns the page as it is afterwards, which saves a round trip per step. Lists and tables are collected by code on the PC and saved from there, so the model never retypes rows. The approval step sits in `Agent::may`, where a page or a model can't talk its way round it.

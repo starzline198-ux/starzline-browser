@@ -58,7 +58,7 @@ pub struct Tab {
     creating: Cell<bool>, waiting: RefCell<Vec<exec::Give<()>>>, watching: Cell<bool>,
     // Back/forward entries from before a suspension. The engine can't load these into a new view, so we step through them ourselves.
     back: RefCell<Vec<NavEntry>>, forward: RefCell<Vec<NavEntry>>, live: RefCell<Vec<NavEntry>>, live_index: Cell<usize>, reset_after_commit: Cell<bool>,
-    restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
+    revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
     frames: RefCell<Vec<ICoreWebView2Frame>>,
 }
 
@@ -77,7 +77,7 @@ impl Tab {
         Rc::new_cyclic(|me| Self {
             id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), opened_by_page: Cell::new(false),
             state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), bad_certificate: Default::default(), prompts: Default::default(), controller: Default::default(), core: Default::default(),
-            creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false),
+            creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false),
             guessed: Default::default(), internal_ok: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
         })
     }
@@ -431,10 +431,16 @@ impl Tab {
 
     fn on_failed(&self, a: &ICoreWebView2ProcessFailedEventArgs) {
         let kind = get(|p| unsafe { a.ProcessFailedKind(p) }); let more = a.cast::<ICoreWebView2ProcessFailedEventArgs2>().ok();
-        log(format!("Process failed: kind {} reason {} exit {:#X}", kind.0, more.as_ref().map_or(-1, |m| get(|p| unsafe { m.Reason(p) }).0), more.as_ref().map_or(0, |m| get(|p| unsafe { m.ExitCode(p) }))));
+        let what = match kind { COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => "BrowserProcessExited".into(), COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => "RenderProcessExited".into(), COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => "RenderProcessUnresponsive".into(), k => format!("kind {}", k.0) };
+        let why = match more.as_ref().map(|m| get(|p| unsafe { m.Reason(p) })) { Some(COREWEBVIEW2_PROCESS_FAILED_REASON_CRASHED) => "Crashed".into(), Some(COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY) => "OutOfMemory".into(), r => format!("reason {}", r.map_or(-1, |r| r.0)) };
+        log(format!("Process failed: {what} {why} {:#X}", more.as_ref().map_or(0, |m| get(|p| unsafe { m.ExitCode(p) }))));
         match kind {
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => post(env::mark_lost),
-            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => self.soon(|t| if t.awake() { t.last_scroll.set(0.0); t.release(State::Crashed) }),
+            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => self.soon(|t| if t.awake() {
+                t.last_scroll.set(0.0); t.release(State::Crashed); if !t.is_internal() || t.revived.replace(Some(Instant::now())).is_some_and(|w| w.elapsed().as_secs() < 60) { return }
+                // our own pages have nothing to lose, so they come straight back, once a minute at most
+                t.state.set(State::Suspended); if t.is_active() { let t = t.clone(); spawn(async move { if let Err(e) = t.ensure(true).await && let Some(w) = t.window() { w.engine_failed(e) } }) }
+            }),
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE if !self.prompts.borrow().iter().any(|p| p.icon == "clock") => {
                 let (a, b) = (self.me.clone(), self.me.clone());
                 self.ask(Prompt { icon: "clock", text: "This page has stopped responding".into(), stays: false, dismissed: None, buttons: vec![("Reload", Rc::new(move || if let Some(t) = a.upgrade() { t.reload(false) }), true), ("Close tab", Rc::new(move || if let Some(t) = b.upgrade() && let Some(w) = t.window() { w.close_tab(&t, false) }), false)] })

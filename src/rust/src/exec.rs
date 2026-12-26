@@ -21,7 +21,8 @@ const WAKE: u32 = WM_APP + 1;
 
 thread_local! {
     static JOBS: RefCell<VecDeque<Job>> = const { RefCell::new(VecDeque::new()) };
-    static TASKS: RefCell<HashMap<u64, Task>> = RefCell::new(HashMap::new());
+    static TASKS: RefCell<HashMap<u64, Option<Task>>> = RefCell::new(HashMap::new()); // None while it's running
+    static AGAIN: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static TIMERS: RefCell<HashMap<usize, Job>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u64> = const { Cell::new(1) };
 }
@@ -90,14 +91,18 @@ struct TaskWaker(u64);
 impl Wake for TaskWaker { fn wake(self: Arc<Self>) { let id = self.0; send(move || poll(id)); } }
 
 fn poll(id: u64) {
-    let Some(mut t) = TASKS.with(|m| m.borrow_mut().remove(&id)) else { return };
+    let Some(slot) = TASKS.with(|m| m.borrow_mut().get_mut(&id).map(Option::take)) else { return };
+    // Windows can deliver messages in the middle of a task. News for that same task has to wait until it stops, not get lost.
+    let Some(mut t) = slot else { return AGAIN.with(|a| a.borrow_mut().push(id)) };
     let waker = Waker::from(Arc::new(TaskWaker(id)));
-    if t.as_mut().poll(&mut Context::from_waker(&waker)).is_pending() { TASKS.with(|m| m.borrow_mut().insert(id, t)); }
+    let waiting = guard(|| t.as_mut().poll(&mut Context::from_waker(&waker)).is_pending()) == Some(true);
+    let again = AGAIN.with(|a| { let mut a = a.borrow_mut(); let n = a.len(); a.retain(|x| *x != id); a.len() < n });
+    if waiting { TASKS.with(|m| m.borrow_mut().insert(id, Some(t))); if again { send(move || poll(id)) } } else { TASKS.with(|m| m.borrow_mut().remove(&id)); }
 }
 /// Starts a task on the interface thread. It runs up to its first wait straight away.
 pub fn spawn(f: impl Future<Output = ()> + 'static) {
     let id = next();
-    TASKS.with(|m| m.borrow_mut().insert(id, Box::pin(f)));
+    TASKS.with(|m| m.borrow_mut().insert(id, Some(Box::pin(f))));
     poll(id);
 }
 
@@ -155,4 +160,19 @@ pub async fn background<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'stati
     });
     if started.is_err() { return None }
     Wait(s).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A task that's told to carry on while it is still running, as happens when Windows delivers messages in the middle of it.
+    struct Twice(Rc<Cell<u32>>, u64);
+    impl Future for Twice {
+        type Output = ();
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> { let n = self.0.get() + 1; self.0.set(n); if n == 1 { super::poll(self.1); Poll::Pending } else { Poll::Ready(()) } }
+    }
+    #[test] fn news_during_a_task_is_not_lost() {
+        let n = Rc::new(Cell::new(0)); let id = NEXT.with(Cell::get); spawn(Twice(n.clone(), id)); assert_eq!(n.get(), 1); drain(); assert_eq!(n.get(), 2);
+        assert!(TASKS.with(|t| t.borrow().is_empty()));
+    }
 }

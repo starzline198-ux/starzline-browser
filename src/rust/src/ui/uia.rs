@@ -1,4 +1,5 @@
 //! Tells screen readers, and our own tests, what's on screen. Everything comes from the list a surface made while drawing.
+#![allow(non_upper_case_globals)] // the names Windows gives these constants
 use super::surface::{El, Role, Surface};
 use crate::exec::post;
 use std::cell::RefCell;
@@ -38,7 +39,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
         match p {
             UIA_NamePropertyId => text(&e.name), UIA_AutomationIdPropertyId => text(e.auto), UIA_ItemStatusPropertyId => text(e.status), UIA_HelpTextPropertyId => text(&e.help),
             UIA_ClassNamePropertyId => text(if e.role == Role::Tab { "StarzlineTab" } else { "" }),
-            UIA_ControlTypePropertyId => Ok(VARIANT::from(match e.role { Role::Button => UIA_ButtonControlTypeId, Role::Tab => UIA_TabItemControlTypeId, Role::Tabs => UIA_TabControlTypeId, Role::Text => UIA_TextControlTypeId, Role::Edit => UIA_EditControlTypeId, Role::Menu => UIA_MenuControlTypeId, Role::Item => UIA_MenuItemControlTypeId, Role::Tip => UIA_ToolTipControlTypeId, Role::Group => UIA_GroupControlTypeId }.0)),
+            UIA_ControlTypePropertyId => Ok(VARIANT::from(match e.role { Role::Button => UIA_ButtonControlTypeId, Role::Tab => UIA_TabItemControlTypeId, Role::Tabs => UIA_TabControlTypeId, Role::Text => UIA_TextControlTypeId, Role::Edit => UIA_EditControlTypeId, Role::Item => UIA_MenuItemControlTypeId, Role::Tip => UIA_ToolTipControlTypeId }.0)),
             UIA_IsEnabledPropertyId => yes(!e.off), UIA_IsKeyboardFocusablePropertyId => yes(e.focusable && !e.off), UIA_HasKeyboardFocusPropertyId => yes(s.focused().as_deref() == Some(&e.id) && has_keyboard(&s, &e)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => yes(true), UIA_IsOffscreenPropertyId => yes(false), UIA_IsPasswordPropertyId => yes(false),
             _ => none(),

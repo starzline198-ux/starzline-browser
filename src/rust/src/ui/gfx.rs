@@ -4,7 +4,7 @@ use super::theme::{Color, Palette};
 use crate::core::favicons::Picture;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND, RECT};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, RECT};
 use windows::Win32::Graphics::Direct2D::{Common::*, *};
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -26,7 +26,7 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Align { Left, Center, Right }
+pub enum Align { Left, Center }
 #[derive(Clone, Copy)]
 pub struct Font { pub size: f32, pub bold: bool, /// Height of a line, or 0 for the font's own.
     pub line: f32 }
@@ -50,7 +50,7 @@ pub struct Text(pub IDWriteTextLayout);
 pub fn layout(s: &str, f: Font, width: f32, wrap: bool, align: Align) -> Text { unsafe {
     let g = shared(); let t: Vec<u16> = s.encode_utf16().collect(); let weight = if f.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
     let fmt = g.dw.CreateTextFormat(&g.family, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("")).expect("a text format");
-    let _ = fmt.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP }); let _ = fmt.SetTextAlignment(match align { Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING, Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER, Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING });
+    let _ = fmt.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_EMERGENCY_BREAK } else { DWRITE_WORD_WRAPPING_NO_WRAP }); let _ = fmt.SetTextAlignment(match align { Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING, Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER });
     if f.line > 0.0 { let _ = fmt.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, f.line, f.line * 0.72); }
     if !wrap && let Ok(dots) = g.dw.CreateEllipsisTrimmingSign(&fmt) { let _ = fmt.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots); }
     Text(g.dw.CreateTextLayout(&t, &fmt, width.max(0.0), 10000.0).expect("a text layout"))
@@ -130,7 +130,6 @@ impl Canvas {
         if let Err(e) = t.EndDraw(None, None) && e.code() == D2DERR_RECREATE_TARGET { self.rt = None } Some(r)
     } }
     pub fn paint(&self, dc: HDC) { if let Some(b) = &self.buf { unsafe { let _ = BitBlt(dc, 0, 0, b.w, b.h, Some(b.dc), 0, 0, SRCCOPY); } } }
-    pub fn show(&self, h: HWND) { unsafe { let dc = GetDC(Some(h)); self.paint(dc); ReleaseDC(Some(h), dc); } }
 }
 
 pub struct Pen { rt: ID2D1RenderTarget, brush: ID2D1SolidColorBrush }
@@ -138,7 +137,6 @@ impl Pen {
     fn ink(&self, c: Color) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&c.d2d()) } &self.brush }
     pub fn fill(&self, r: Rect, radius: f32, c: Color) { unsafe { if radius <= 0.0 { self.rt.FillRectangle(&r.d2d(), self.ink(c)) } else { self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, self.ink(c)) } } }
     pub fn outline(&self, r: Rect, radius: f32, width: f32, c: Color) { let r = r.inset(width / 2.0); unsafe { self.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, self.ink(c), width, None) } }
-    pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) { unsafe { self.rt.DrawLine(Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 }, self.ink(c), width, None) } }
     pub fn dot(&self, x: f32, y: f32, r: f32, c: Color) { unsafe { self.rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: r, radiusY: r }, self.ink(c)) } }
     /// A soft shadow below a rounded box.
     pub fn shadow(&self, r: Rect, radius: f32) { for i in (1..=4).rev() { let d = i as f32 * 1.1; self.fill(Rect::new(r.x - d, r.y - d + 1.3, r.w + 2.0 * d, r.h + 2.0 * d), radius + d, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.055 }) } }

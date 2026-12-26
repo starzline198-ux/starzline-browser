@@ -3,7 +3,7 @@
 **Idea:** a night sky with a horizon. The name gives one line, and it does the work: it's the horizon on the new tab page, the progress line in setup, and the loading line under the address bar, each with a four-point star at its head.
 
 ## Colour
-Twilight blues, never pure grey or black. `UI/Theme.cs` is the source; web pages receive the same values.
+Twilight blues, never pure grey or black. `src/rust/src/ui/theme.rs` is the source; web pages receive the same values.
 - Frame (darkest), Surface (toolbar and pages), Field (inputs, tiles), Raised (menus, search).
 - One accent at a time, used for the thing to press and for where you are. Accents are named after real stars; Capella gold is the default.
 - The frame leans about a quarter of the way towards the colour of the site you're on. It can be turned off.

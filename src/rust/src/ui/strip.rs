@@ -38,7 +38,8 @@ impl Strip {
         }
         let crowded = content > r.w + 0.5; if crowded { ui.clip(Rect::new(r.x - 8.0, r.y, r.w + 16.0, r.h)) }
         // the one in front is drawn last, over its neighbours
-        places.sort_by_key(|(t, _)| (Some(t.id) == active) as u8 + 2 * (drag.is_some_and(|d| d.0 == t.id)) as u8); for (t, b) in places { self.tab(ui, w, t, b, Some(t.id) == active) }
+        places.sort_by_key(|(t, _)| (Some(t.id) == active) as u8 + 2 * (drag.is_some_and(|d| d.0 == t.id)) as u8); let from = ui.count(); for (t, b) in places { self.tab(ui, w, t, b, Some(t.id) == active) }
+        ui.sort_from(from, |id| { let n = id.trim_start_matches(char::is_alphabetic); tabs.iter().position(|t| t.id.to_string() == n) }); // but listed left to right, for screen readers
         if crowded { ui.unclip() } end
     }
 

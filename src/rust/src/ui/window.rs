@@ -141,6 +141,7 @@ impl Window {
     }
 
     fn message(self: &Rc<Self>, h: HWND, m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> { unsafe {
+        if self.surface.borrow().is_none() && m != WM_NCCALCSIZE && m != WM_GETMINMAXINFO { return None } // still being made
         let point = |l: LPARAM| { let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 }; let _ = ScreenToClient(h, &mut p); let k = self.surface().scale(); (p.x as f32 / k, p.y as f32 / k) };
         match m {
             // keep Windows' own invisible edges for resizing, but draw over the title bar
@@ -224,7 +225,7 @@ impl Window {
         log(format!("Engine: {e}")); let w = self.clone(); *self.notice.borrow_mut() = Some(if env::runtime_version().is_none() { Notice { icon: "download", title: "One part is missing", text: "Starzline draws pages with Microsoft's WebView2, which isn't installed on this PC. It's a free download from Microsoft.".into(), button: "Get WebView2", run: Rc::new(|| shell::open_uri("https://go.microsoft.com/fwlink/p/?LinkId=2124703")), engine: true, tab: 0 } } else { Notice { icon: "circle-alert", title: "The page couldn't be opened", text: e, button: "Try again", run: Rc::new(move || { *w.notice.borrow_mut() = None; w.layout(); if let Some(t) = w.active() { w.load(&t) } }), engine: true, tab: 0 } }); self.layout()
     }
     /// The engine restarted: reload what's on screen and leave the rest asleep until it's needed.
-    pub fn engine_lost(self: &Rc<Self>) { for t in self.tabs.borrow().clone() { t.engine_lost() } if let Some(t) = self.active() && !self.closing.get() { self.load(&t) } }
+    pub fn engine_lost(self: &Rc<Self>) { for t in self.tabs.borrow().clone() { t.engine_lost() } if let Some(t) = self.active() && !self.closing.get() && t.state.get() != State::Crashed { self.load(&t) } } // the engine also stops when the only page crashes, and that page waits for a Reload
 
     pub fn toggle_mute(&self, t: &Tab) { t.set_muted(!t.muted.get()); self.redraw(); session::changed() }
     pub fn toggle_pin(&self, t: &Rc<Tab>) { { let mut l = self.tabs.borrow_mut(); l.retain(|x| x.id != t.id); t.pinned.set(!t.pinned.get()); let at = l.iter().filter(|x| x.pinned.get()).count(); l.insert(at, t.clone()) } self.redraw(); session::changed() }

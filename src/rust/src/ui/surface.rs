@@ -20,7 +20,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 pub type Act = Rc<dyn Fn()>;
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub enum Role { #[default] Button, Tab, Tabs, Text, Edit, Menu, Item, Tip, Group }
+pub enum Role { #[default] Button, Tab, Tabs, Text, Edit, Item, Tip }
 
 /// One control, or one piece of text a screen reader should know about.
 #[derive(Clone, Default)]
@@ -52,7 +52,7 @@ struct State { els: Vec<El>, hot: Option<String>, down: Option<String>, focus: O
 type Draw = Box<dyn Fn(&mut Ui)>;
 type Hook = Box<dyn Fn(HWND, u32, WPARAM, LPARAM) -> Option<LRESULT>>;
 pub struct Surface {
-    pub me: Weak<Surface>, hwnd: Cell<HWND>, pub private: bool, draw: Draw, hook: RefCell<Option<Hook>>, st: RefCell<State>, canvas: RefCell<Canvas>, pub name: RefCell<String>,
+    pub me: Weak<Surface>, hwnd: Cell<HWND>, pub private: bool, draw: Draw, hook: RefCell<Option<Hook>>, st: RefCell<State>, canvas: RefCell<Canvas>,
     /// How far down the drawing goes, in units. The rest of the window belongs to the page. None is all of it.
     pub extent: Cell<Option<f32>>, pub raised: Cell<bool>, pub changed: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub wheel: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub drag: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>,
 }
@@ -66,7 +66,7 @@ fn register() {
 impl Surface {
     pub fn new(parent: Option<HWND>, title: &str, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, at: (i32, i32, i32, i32), private: bool, hook: Option<Hook>, draw: impl Fn(&mut Ui) + 'static) -> Option<Rc<Self>> {
         register();
-        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), name: RefCell::new(title.into()), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), frames: Cell::new(false) });
+        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), frames: Cell::new(false) });
         let h = unsafe { CreateWindowExW(ex, CLASS, &HSTRING::from(title), style, at.0, at.1, at.2, at.3, parent, None, None, Some(Rc::into_raw(s.clone()).cast())) }; // the window owns this reference until it's destroyed
         h.is_ok().then_some(s)
     }
@@ -160,7 +160,9 @@ impl Surface {
     pub fn press_focused(&self) -> bool { let Some(e) = self.focused().and_then(|f| self.el(&f)) else { return false }; if e.off || e.edit.is_some() { return false } let Some(f) = e.click.or_else(|| e.press.map(|p| Rc::new(move || p(0.0)) as Act)) else { return false }; f(); true }
 }
 
-extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
+/// One broken message is logged and dropped, so it can't take every tab with it.
+extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { crate::exec::guard(|| handle(h, m, w, l)).unwrap_or_else(|| { if m == WM_PAINT { let _ = unsafe { ValidateRect(Some(h), None) }; } LRESULT(0) }) }
+fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
     if m == WM_NCCREATE { let c = &*(l.0 as *const CREATESTRUCTW); let s = c.lpCreateParams as *const Surface; (*s).hwnd.set(h); SetWindowLongPtrW(h, GWLP_USERDATA, s as isize); return DefWindowProcW(h, m, w, l) }
     let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *const Surface; if p.is_null() { return DefWindowProcW(h, m, w, l) }
     Rc::increment_strong_count(p); let s = Rc::from_raw(p);
@@ -204,9 +206,12 @@ impl Ui<'_> {
     /// Controls outside the clip can't be clicked, and neither can their hidden parts.
     pub fn clip(&mut self, r: Rect) { self.pen.clip(r); self.clip = Some(r) }
     pub fn unclip(&mut self) { self.pen.unclip(); self.clip = None }
+    pub fn count(&self) -> usize { self.els.len() }
+    pub fn sort_from<K: Ord>(&mut self, from: usize, mut key: impl FnMut(&str) -> K) { self.els[from..].sort_by_key(|e| key(&e.id)) }
     pub fn add(&mut self, mut e: El) {
         if let Some(c) = self.clip { let (x, y) = (e.rect.x.max(c.x), e.rect.y.max(c.y)); let r = Rect::new(x, y, e.rect.right().min(c.right()) - x, e.rect.bottom().min(c.bottom()) - y); if r.w <= 0.0 || r.h <= 0.0 { return } e.rect = r }
-        if e.id.is_empty() { e.id = format!("{:?}#{}", e.role, self.els.len()) } self.els.push(e)
+        if e.id.is_empty() { e.id = format!("{:?}#{}", e.role, self.els.len()) }
+        if self.els.iter().any(|x| x.id == e.id) { e.id = format!("{}#{}", e.id, self.els.len()) } self.els.push(e) // two of the same name would send a screen reader round in circles
     }
     fn ring(&mut self, id: &str, r: Rect, radius: f32) { if self.focus.as_deref() == Some(id) { self.pen.outline(r.inset(-1.0), radius + 1.0, 2.0, self.p.accent) } }
 

@@ -38,6 +38,8 @@ fn reads_a_profile_from_the_first_version() {
     let s = settings::cur(); assert_eq!((s.theme.as_str(), s.tab_style.as_str(), s.shortcuts.len()), ("light", "attached", 1)); assert_eq!(s.window.as_ref().unwrap()[2], 900.0); drop(s); assert_eq!(crate::core::commands::owner("Ctrl+Y").as_deref(), Some("newTab")); assert_eq!(crate::core::commands::owner("Ctrl+T"), None); assert_eq!(crate::core::commands::owner("Ctrl+3").as_deref(), Some("tab3"));
 }
 #[test]
+fn one_odd_setting_does_not_cost_the_rest() { let p = Profile::new(); std::fs::write(p.0.join("settings.json"), r#"{"theme":"light","suspendMinutes":"soon","showHome":false}"#).unwrap(); settings::load(); let s = settings::cur(); assert_eq!((s.theme.as_str(), s.suspend_minutes, s.show_home), ("light", 5, false)); }
+#[test]
 fn a_damaged_file_falls_back_to_the_backup() {
     let p = Profile::new(); settings::set("theme", json!("light")).unwrap(); settings::flush(); settings::set("theme", json!("dark")).unwrap(); settings::flush();
     std::fs::write(p.0.join("settings.json"), "{\"theme\":\"da").unwrap(); settings::load(); assert_ne!(settings::cur().theme, "system", "settings were lost");
@@ -80,4 +82,10 @@ fn moving_in_from_chrome_and_firefox() {
     let found = import::find_in(&fx.join("local"), &fx.join("roaming")); let c = found.iter().find(|x| x.browser == "Google Chrome").unwrap(); let r = import::run(c, want); assert_eq!((r.problems.len(), r.bookmarks, r.history), (0, 3, 3), "{r:?}");
     assert_eq!(history::search("Visited alpha é", 0, 0, 5, 0).len(), 1); assert!((history::recent(1)[0].time - crate::core::now()).abs() < 86_400_000 * 30); let soup = bookmarks::by_url("https://example.org/soup").unwrap(); assert_eq!(bookmarks::root().parent_of(&soup.id).unwrap().title, "Recipes");
     let again = import::run(c, want); assert_eq!((again.bookmarks, again.history), (0, 0), "doubled"); let f = import::run(found.iter().find(|x| x.firefox).unwrap(), want); assert_eq!((f.bookmarks, f.history), (1, 1)); assert!(!std::fs::read_dir(&p.0).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("import-")), "temporary copies left behind");
+}
+
+/// Pages label their requests with numbers, and the answer has to carry exactly the same one.
+#[test] fn numbers_survive_json_exactly() {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for _ in 0..20_000 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; let f = (x >> 11) as f64 / (1u64 << 53) as f64; let v: serde_json::Value = serde_json::from_str(&format!("{f:?}")).unwrap(); assert_eq!(v.as_f64(), Some(f)); }
 }

@@ -55,7 +55,7 @@ export function orb(size = 18): SVGSVGElement {
   add("circle", { cx: "12", cy: "12", r: "11", fill: "var(--accent)" }); add("ellipse", { cx: "8.4", cy: "6.2", rx: "4.4", ry: "2.7", fill: "#fff", opacity: ".5" }); for (const x of ["7.6", "13.2"]) add("rect", { x, y: "7.8", width: "3.2", height: "7.2", rx: "1.6", fill: "#171D33" }); return s;
 }
 export function star(size = 18): SVGSVGElement {
-  const s = icon("", size); s.setAttribute("class", "star"); s.firstElementChild!.setAttribute("d", "M12 1C12.9 8 16 11.1 23 12C16 12.9 12.9 16 12 23C11.1 16 8 12.9 1 12C8 11.1 11.1 8 12 1Z"); return s;
+  const s = icon("", size); s.setAttribute("class", "star"); s.firstElementChild!.setAttribute("d", "M9 2 C9.7 8.6 10.6 10.1 14.9 10.9 L23.8 11.3 L23.8 12.7 L14.9 13.1 C10.6 13.9 9.7 15.4 9 22 C8.3 15.4 7.4 13.9 0.2 12 C7.4 10.1 8.3 8.6 9 2 Z"); return s;
 }
 /** Nearly black icons would disappear in the dark theme, so they get a light backing there. */
 function murky(img: HTMLImageElement) {

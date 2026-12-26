@@ -133,7 +133,7 @@ impl Window {
     fn draw_loading(&self, ui: &mut Ui, y: f32) {
         let on = self.active().is_some_and(|t| t.loading.get()); let was = self.loading.get(); if was.is_none_or(|w| w.0 != on) { if !on && was.is_none() { return } self.loading.set(Some((on, Instant::now()))) } let Some((_, t0)) = self.loading.get() else { return }; let t = t0.elapsed().as_secs_f32(); let reach = |t: f32| (1.0 - (-6.0 * (t / 7.0).min(1.0)).exp()) * 0.86; let p = ui.p;
         let (k, fade) = if on { if ui.can_move() { (reach(t), 1.0) } else { (0.6, 1.0) } } else { let f = (t / 0.16).min(1.0); let from = reach(1.0); (from + (1.0 - from) * f, 1.0 - ((t - 0.16) / 0.22).clamp(0.0, 1.0)) }; if !on && (fade <= 0.0 || !ui.can_move()) { return self.loading.set(None) } if t < 7.0 { ui.again() }
-        let w = ui.w * k; ui.pen.fill(Rect::new(0.0, y, w, 2.0), 1.0, p.accent.fade(fade)); if w > 8.0 { ui.pen.solid("mark", Rect::new(w - 6.0, y - 4.0, 10.0, 10.0), 10.0, p.accent.fade(fade)) }
+        let w = ui.w * k; ui.pen.fill(Rect::new(0.0, y, w, 2.0), 1.0, p.accent.fade(fade)); if w > 8.0 { ui.pen.solid("spark", Rect::new(w - 6.0, y - 4.0, 10.0, 10.0), 10.0, p.accent.fade(fade)) }
     }
     fn draw_notice(&self, ui: &mut Ui, n: &Notice) {
         let r = self.page(); let p = ui.p; ui.pen.fill(r, 0.0, p.surface); let wide = 400f32.min(r.w - 40.0); let x = r.x + (r.w - wide) / 2.0; let t = layout(&n.text, font(13.5).line(21.0), wide, true, Align::Left); let h = 30.0 + 14.0 + 28.0 + 6.0 + t.size().1 + 18.0 + 30.0; let mut y = r.y + ((r.h - h) / 2.0).max(10.0);

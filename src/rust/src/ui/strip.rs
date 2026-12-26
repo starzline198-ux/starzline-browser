@@ -56,7 +56,7 @@ impl Strip {
         let y = r.y + if attached { 3.0 } else { 0.0 }; let mid = |x: f32, w: f32| Rect::new(x, y, w, r.h); let ix = r.x + if pinned { 13.0 } else { 11.0 }; if r.w < 30.0 || grown < 0.4 { return } let ir = mid(ix, 16.0).center(16.0, 16.0);
         if loading { let a = t.last_active.get().elapsed().as_secs_f32() * 7.85; let (s, c) = a.sin_cos(); let (cx, cy, k) = (ir.x + 8.0, ir.y + 8.0, 6.5); if ui.can_move() { ui.again() } ui.pen.path(&format!("M {:.2} {:.2} A {k} {k} 0 0 1 {:.2} {:.2}", cx + s * k, cy - c * k, cx + c * k, cy + s * k), p.accent, 2.0) }
         else if let Some(i) = &*t.icon.borrow() { ui.site_icon(i, ir, if asleep { 0.5 } else { 1.0 }) }
-        else { ui.pen.icon(own_icon(t), ir, 15.0, p.text2) }
+        else { match own_icon(t) { "mark" => ui.pen.solid("mark", ir, 16.0, p.accent), i => ui.pen.icon(i, ir, 15.0, p.text2) } }
         if asleep { let (x, y) = (ir.right() - 0.5, ir.bottom() - 0.5); ui.pen.dot(x, y, 4.2, w.frame_colour()); ui.pen.dot(x, y, 2.8, p.text2) }
         if pinned { return } let closes = on || r.w > 104.0 || hot && r.w > 60.0; let sounding = t.audible.get() || t.muted.get(); let room = r.w - 35.0 - if closes { 28.0 } else { 10.0 } - if sounding { 21.0 } else { 0.0 };
         if room > 8.0 { ui.line(&title, mid(r.x + 35.0, room), font(12.5), p.text.fade(if asleep { 0.6 } else if on { 1.0 } else { 0.88 })); }

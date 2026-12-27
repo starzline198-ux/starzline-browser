@@ -8,6 +8,7 @@ A file explorer in Rust with Starzline Browser's look. It's a separate program: 
 | Unit tests | `bash tools/files.sh test` |
 | App tests | `node --test tests/e2e/files.test.mjs tests/e2e/files-changes.test.mjs` |
 | Icon | `powershell tools/gen-files-logo.ps1` |
+| Install it for yourself | `powershell tools/install-files.ps1`, or with `-Remove` to take it off |
 | Open folders with it | `StarzlineFiles.exe --make-default` |
 | Give folders back to File Explorer | `StarzlineFiles.exe --undo-default` |
 
@@ -23,5 +24,15 @@ It uses the browser's drawing, menu, text box and screen reader files as they ar
 - Making it the default writes only to this person's own settings, only from a copy installed in a lasting place, and never over another program's entry.
 - File Explorer is reached through its own "open in new window" action. Starting explorer.exe would come straight back here once folders open here.
 
+## If folders ever stop opening
+This needs nothing but Windows itself, and gives folders back to File Explorer:
+
+```
+reg delete "HKCU\Software\Classes\Folder\shell" /f
+reg delete "HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}" /f
+```
+
+The first line also removes anything another program put there. Making this the default is refused when that's the case, so normally there's nothing else.
+
 ## Not there yet
-The Recycle Bin, Control Panel, phones and libraries open in File Explorer. There's no preview pane, no looking inside zip files, and no split view.
+Programs that start `explorer.exe` by name still get File Explorer. The Recycle Bin, Control Panel, phones and libraries open in File Explorer. There's no preview pane, no looking inside zip files, and no split view.

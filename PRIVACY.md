@@ -85,7 +85,7 @@ The file explorer sends nothing anywhere.
 
 ## This project's pages
 
-The website and downloads are hosted by GitHub, which can see visitors' network addresses. The website has no cookies, no analytics, and loads nothing from anywhere else.
+The website is hosted by Cloudflare and the downloads by GitHub, and they can see visitors' network addresses. The website has no cookies, no analytics, and loads nothing from anywhere else.
 
 ## Changes
 

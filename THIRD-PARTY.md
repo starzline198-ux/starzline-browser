@@ -198,4 +198,4 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
 ## Only on the website
-`site/img/orb.png` shows Wikipedia's Lighthouse article (CC BY-SA 4.0) and a [photo by Walter Rademacher, edited by Lämpel](https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg) (CC BY-SA 3.0). That picture is shared under CC BY-SA 4.0.
+`site/img/orb.webp` and the three `site/img/side-*.webp` pictures show Wikipedia's Lighthouse article (CC BY-SA 4.0) and a [photo by Walter Rademacher, edited by Lämpel](https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg) (CC BY-SA 3.0). Those pictures are shared under CC BY-SA 4.0. The `side-*` ones also show Chrome and Brave, which belong to Google and Brave Software, to compare them.

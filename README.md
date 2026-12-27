@@ -1,15 +1,15 @@
 <p align="center"><img src="site/img/logo.png" width="88" alt=""></p>
 <h1 align="center">Starzline Browser</h1>
 <p align="center">A free browser for Windows that feels like Chrome and puts tabs you aren't using to sleep.</p>
-<p align="center"><b><a href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download for Windows</a></b> · <a href="https://starzline198-ux.github.io/starzline-browser/">Website</a> · <a href="PRIVACY.md">Privacy</a> · <a href="CHANGELOG.md">What's new</a></p>
+<p align="center"><b><a href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download for Windows</a></b> · <a href="https://starzline.pages.dev/">Website</a> · <a href="PRIVACY.md">Privacy</a> · <a href="CHANGELOG.md">What's new</a></p>
 
-![Starzline's new tab page](site/img/newtab-dark.png)
+![Starzline's new tab page](site/img/newtab-dark.webp)
 
 Starzline is written in Rust. It draws its own window and shows web pages with Microsoft WebView2, the same Chromium engine as Edge, so sites work the way they do in Chrome.
 
 ## Install
 
-1. Download `Starzline-Setup-1.0.0.exe` from the [latest release](https://github.com/starzline198-ux/starzline-browser/releases/latest).
+1. Download the setup file (`Starzline-Setup-...exe`) from the [latest release](https://github.com/starzline198-ux/starzline-browser/releases/latest).
 2. Run it. It installs just for you and doesn't need an administrator.
 
 **You need** Windows 11, or Windows 10 version 1809 or later, 64-bit. If Microsoft WebView2 is missing, setup downloads it. Windows 11 already has it.
@@ -21,7 +21,7 @@ Windows shows this for programs that aren't signed and that few people have down
 To check that your download is the real one, compare its SHA-256 with the one on the release page. In PowerShell:
 
 ```powershell
-Get-FileHash .\Starzline-Setup-1.0.0.exe
+Get-FileHash .\Starzline-Setup-*.exe
 ```
 
 If they match, choose **More info**, then **Run anyway**. If they don't, delete the file. You can also [build it yourself](#build-it-yourself).
@@ -36,12 +36,37 @@ If they match, choose **More info**, then **Run anyway**. If they don't, delete 
 - **Updates in one click.** A bar tells you when there's a new version. Press Update, and Starzline installs it, opens again and brings your tabs back. Every update is signed, and one that isn't is refused.
 - **Looks how you like.** Light, true black, wallpapers, or your own photo.
 
+### What it looks like
+
+| Sleeping tabs | Orb, beside a page |
+|---|---|
+| ![The Memory manager with six tabs suspended](site/img/memory.webp) | ![Orb's panel open beside a web page](site/img/orb.webp) |
+| **Wallpapers and colours** | **Updating** |
+| ![The Customise panel](site/img/looks.webp) | ![The update bar](site/img/update.webp) |
+
 ## What it doesn't do
 
 - **Install from the Chrome Web Store.** Its button doesn't work here. Extensions you bring over don't update by themselves either.
 - **Bring over your sign-ins.** Browsers lock those to themselves. Passwords can come over as the file Google or Chrome lets you save.
 - **Make you anonymous.** Private windows save nothing on this PC, but websites, your employer and your internet provider can still see what you do.
-- **Run on Mac, Linux or phones.**
+- **Run on Mac, Linux or phones.** It's built on Microsoft's WebView2, which is only for Windows.
+
+## Next to Chrome and Brave
+
+The same four pages, in the same size of window, each with a brand-new profile.
+
+| Starzline | Chrome | Brave |
+|---|---|---|
+| ![Starzline](site/img/side-starzline.webp) | ![Chrome](site/img/side-chrome.webp) | ![Brave](site/img/side-brave.webp) |
+
+| | Starzline | Chrome | Brave |
+|---|---|---|---|
+| Blocks ads and trackers from the start | **Yes** | No | Yes |
+| Can put idle tabs to sleep | **Yes** | Yes | Yes |
+| Open source | **Yes** | Partly | Yes |
+| Installs from the Chrome Web Store | **No** | Yes | Yes |
+| Syncs between your devices | **No** | Yes | Yes |
+| Mac, Linux and phones | **No** | Yes | Yes |
 
 ## Memory and speed
 
@@ -54,6 +79,8 @@ Starzline itself sends no usage data. Your search engine gets what you type in t
 ## Starzline Files
 
 The code for Starzline Files, a small file explorer with the same look, is here too. It isn't in the browser's setup file. See [docs/FILES.md](docs/FILES.md).
+
+Some pictures here show Wikipedia's [Lighthouse](https://en.wikipedia.org/wiki/Lighthouse) article; see [THIRD-PARTY.md](THIRD-PARTY.md) for credits.
 
 ## Build it yourself
 

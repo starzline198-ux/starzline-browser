@@ -8,7 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#000000">
-<link rel="canonical" href="https://starzline198-ux.github.io/starzline-browser/">
+<link rel="canonical" href="https://starzline.pages.dev/">
 <link rel="icon" href="img/logo.png" type="image/png">
 <link rel="preload" href="fonts/figtree-600.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -16,62 +16,108 @@
 <meta property="og:site_name" content="Starzline Browser">
 <meta property="og:title" content="Starzline Browser">
 <meta property="og:description" content="A free, open-source browser for Windows that feels like Chrome and lets idle tabs sleep.">
-<meta property="og:url" content="https://starzline198-ux.github.io/starzline-browser/">
-<meta property="og:image" content="https://starzline198-ux.github.io/starzline-browser/img/preview.png">
+<meta property="og:url" content="https://starzline.pages.dev/">
+<meta property="og:image" content="https://starzline.pages.dev/img/preview.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Starzline Browser's new tab page with a pixel-art lake at sunset">
 <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
-<header class="wrap">
-  <a class="brand" href="./"><img src="img/logo.png" alt="" width="32" height="32">Starzline</a>
-  <nav aria-label="Main"><a href="#features">Features</a><a href="#memory">Memory</a><a href="#questions">Questions</a><a class="keep" href="https://github.com/starzline198-ux/starzline-browser">GitHub</a></nav>
-</header>
+<header><div class="wrap">
+  <a class="brand" href="./"><img src="img/logo.png" alt="" width="30" height="30">Starzline</a>
+  <nav aria-label="Main"><a href="#features">Features</a><a href="#compare">Compare</a><a href="#memory">Memory</a><a href="#questions">Questions</a><a class="keep" href="https://github.com/starzline198-ux/starzline-browser">GitHub</a><a class="button small keep" href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download</a></nav>
+</div></header>
 
 <main id="main">
 <div class="hero wrap">
-  <h1>A browser that lets idle tabs sleep</h1>
-  <p class="lead">Starzline feels like Chrome, blocks ads, and suspends the tabs you aren't using, so they stop taking up memory. Free and open source.</p>
-  <div class="get">
-    <a class="button" href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download for Windows</a>
-    <p class="soft">Windows 10 or 11, 64-bit<br>No administrator needed</p>
-  </div>
+  <h1>Feels like Chrome. <span>Lets idle tabs sleep.</span></h1>
+  <p class="lead">A free Windows browser written in Rust. It blocks ads, and suspends the tabs you aren't using so they stop taking up memory.</p>
+  <a class="button" href="https://github.com/starzline198-ux/starzline-browser/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.2 10.6 4v7.5H3zm8.6-1.3L21 2.5v9H11.600zM3 12.500h7.600V20L3 18.900zm8.600 0H21v9l-9.400-1.400z"/></svg>Download for Windows</a>
+  <p class="soft">Windows 10 or 11, 64-bit. No administrator needed.<br><a href="https://github.com/starzline198-ux/starzline-browser">Read the code on GitHub</a></p>
 </div>
-<div class="line" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 1c1 7 4 10 11 11-7 1-10 4-11 11-1-7-4-10-11-11 7-1 10-4 11-11z"/></svg></div>
-<div class="stage wrap"><img class="shot" src="img/newtab-dark.png" width="1240" height="720" alt="Starzline's new tab page: a clock, a search box and shortcuts over a pixel-art lake at sunset"></div>
+<div class="stage wrap"><div class="line" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 1c1 7 4 10 11 11-7 1-10 4-11 11-1-7-4-10-11-11 7-1 10-4 11-11z"/></svg></div><img class="shot" src="img/newtab-dark.webp" width="1240" height="720" alt="Starzline's new tab page: a clock, a search box and shortcuts over a pixel-art lake at sunset"></div>
+
+<section class="wrap facts" aria-label="Starzline in numbers"><dl>
+  <div><dt>Setup file</dt><dd>5.5 <small>MB</small></dd><dd class="soft">uses the WebView2 engine Windows 11 already has</dd></div>
+  <div><dt>Idle tabs freeze after</dt><dd>1 <small>minute</small></dd><dd class="soft">so they stop using the processor</dd></div>
+  <div><dt>And are suspended after</dt><dd>5 <small>minutes</small></dd><dd class="soft">which gives their memory back</dd></div>
+  <div><dt>Usage reports sent</dt><dd>0</dd><dd class="soft">by Starzline, ever</dd></div>
+</dl></section>
 
 <section id="features" class="wrap pair">
   <div class="words">
-    <h2>Tabs come back where you left them</h2>
-    <p>A tab you leave is frozen after a minute and suspended after five. Click it and it loads again at the same spot.</p>
-    <p>Tabs playing sound, downloading, or holding something you typed but haven't sent are left alone. The Memory manager shows what each tab really uses.</p>
+    <h2>Six tabs asleep, one awake</h2>
+    <p>The Memory manager shows what each tab really uses, measured on your PC. Click a sleeping tab and it loads again where you left it.</p>
+    <ul class="ticks"><li>Tabs playing sound or downloading stay awake</li><li>So do tabs with something you typed and haven't sent</li><li>You choose how long to wait, and which sites never sleep</li></ul>
   </div>
-  <img class="shot" src="img/memory.png" width="1080" height="640" loading="lazy" alt="The Memory manager, listing each open tab with the memory it uses">
+  <img class="shot" src="img/memory.webp" width="1080" height="640" loading="lazy" alt="The Memory manager: 7 tabs open, 6 suspended, and the whole browser using 203 MB">
 </section>
+
+<section id="compare" class="wrap compare">
+  <div class="mid"><h2>Put it next to the others</h2><p>The same four pages, in the same size of window, each with a new profile.</p></div>
+  <div class="switch">
+    <input type="radio" name="b" id="b1" checked><label for="b1">Starzline</label>
+    <input type="radio" name="b" id="b2"><label for="b2">Chrome</label>
+    <input type="radio" name="b" id="b3"><label for="b3">Brave</label>
+    <img class="shot" src="img/side-starzline.webp" width="1080" height="640" loading="lazy" alt="Starzline showing Wikipedia's Lighthouse article, with four tabs open">
+    <img class="shot" src="img/side-chrome.webp" width="1080" height="640" loading="lazy" alt="Chrome showing the same article, with the same four tabs">
+    <img class="shot" src="img/side-brave.webp" width="1080" height="640" loading="lazy" alt="Brave showing the same article, with the same four tabs">
+  </div>
+  <div class="scroll" tabindex="0" role="region" aria-label="What each browser has"><table>
+    <thead><tr><th scope="col"><span class="hide">Feature</span></th><th scope="col">Starzline</th><th scope="col">Chrome</th><th scope="col">Brave</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Blocks ads and trackers from the start</th><td>Yes</td><td>No</td><td>Yes</td></tr>
+      <tr><th scope="row">Can put idle tabs to sleep</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+      <tr><th scope="row">Open source</th><td>Yes</td><td>Partly</td><td>Yes</td></tr>
+      <tr><th scope="row">Installs from the Chrome Web Store</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+      <tr><th scope="row">Syncs between your devices</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+      <tr><th scope="row">Mac, Linux and phones</th><td>No</td><td>Yes</td><td>Yes</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Pictures taken on 27 December 2026 with Starzline 1.0.0, Chrome 159 and Brave 159.</p>
+</section>
+
+<!-- PERFORMANCE -->
 
 <section class="wrap pair flip">
   <div class="words">
     <h2>Orb can use the page for you</h2>
-    <p>Ask Orb a question about the page, have it fill in a form, or turn a list into an Excel file. It asks before anything that matters, and it won't fill in passwords or boxes it recognises as card details.</p>
-    <p>You connect your own AI account, or run a model on your PC. Until you do, and until you ask it something, it sends nothing.</p>
+    <p>Ask about the page, have it fill in a form, or turn a list into an Excel file. You connect your own AI account, or run a model on your PC.</p>
+    <ul class="ticks"><li>It asks before anything that matters</li><li>It won't fill in passwords, or boxes it recognises as card details</li><li>It sends nothing until you ask it something</li></ul>
   </div>
-  <img class="shot" src="img/orb.png" width="1080" height="640" loading="lazy" alt="Orb's panel open beside a web page">
+  <img class="shot" src="img/orb.webp" width="1080" height="640" loading="lazy" alt="Orb's panel open beside a web page">
 </section>
 
-<section class="wrap duo">
-  <div><h2>Ads are blocked before they load</h2><p>Shield stops ads and trackers from being fetched at all. If a site misbehaves, turn it off for just that site.</p></div>
-  <div><h2>Bring your things with you</h2><p>Bookmarks, history and favourite sites come over from Chrome, Edge, Brave, Opera, Vivaldi, Firefox and Zen. Extensions come over from Chrome, Edge and Brave.</p></div>
+<section class="looks">
+  <div class="wrap mid"><h2>Make it look like yours</h2><p>True black, light, a set of wallpapers, or your own photo. The colour you pick runs through the whole browser.</p></div>
+  <div class="wrap"><img class="shot fade" src="img/looks.webp" width="1080" height="640" loading="lazy" alt="The Customise panel open on the new tab page, with a desert wallpaper chosen"></div>
 </section>
 
-<!-- PERFORMANCE -->
+<section class="wrap grid" aria-label="More features">
+  <div><h3>Ads blocked before they load</h3><p>Shield stops ads and trackers from being fetched at all. If a site misbehaves, turn it off for just that site.</p></div>
+  <div><h3>Your things come with you</h3><p>Bookmarks, history and favourite sites from Chrome, Edge, Brave, Opera, Vivaldi, Firefox and Zen.</p></div>
+  <div><h3>Extensions</h3><p>Bring them over from Chrome, Edge or Brave, or add one from a file.</p></div>
+  <div><h3>Passwords, filled when you say so</h3><p>Import the file Google or Chrome saves. They're locked to your Windows account, and only offered on the site they belong to.</p></div>
+  <div><h3>Private windows</h3><p>History and cookies are gone when you close one. It doesn't make you anonymous online.</p></div>
+  <div><h3>Downloads that finish</h3><p>Drag a finished file straight out of the list. Starzline asks before opening a program nobody knows.</p></div>
+</section>
+
+<section class="wrap pair">
+  <div class="words">
+    <h2>One click and it's up to date</h2>
+    <p>When there's a new version, a bar tells you. Press Update and Starzline installs it, opens again and brings your tabs back.</p>
+    <p>Every update is signed. One that isn't, or that was changed on the way, is refused.</p>
+  </div>
+  <img class="shot" src="img/update.webp" width="1080" height="350" loading="lazy" alt="A bar under the address bar saying Starzline 1.0.1 is ready, with an Update button">
+</section>
 
 <section id="questions" class="wrap faq">
   <h2>Questions</h2>
   <div>
     <details open><summary>Why does Windows say it protected my PC?</summary>
       <p>Windows warns about programs that aren't signed and that few people have downloaded yet. Starzline is new, and signing costs money or takes an approval it doesn't have yet.</p>
-      <p>Check that your download is the real one first: the release page lists its SHA-256. In PowerShell, run <code>Get-FileHash .\Starzline-Setup-1.0.0.exe</code> and compare. If they match, choose <b>More info</b>, then <b>Run anyway</b>. If they don't, delete the file.</p></details>
+      <p>Check that your download is the real one first: the release page lists its SHA-256. In PowerShell, run <code>Get-FileHash .\Starzline-Setup-*.exe</code> and compare. If they match, choose <b>More info</b>, then <b>Run anyway</b>. If they don't, delete the file.</p></details>
     <details><summary>What do I need?</summary>
       <p>Windows 11, or Windows 10 version 1809 or later, 64-bit. Starzline uses Microsoft WebView2 to show pages. Windows 11 has it already, and setup downloads it if it's missing.</p></details>
     <details><summary>What leaves my PC?</summary>
@@ -90,13 +136,15 @@
 
 <section class="wrap last">
   <h2>Try it for a day</h2>
-  <div class="get"><a class="button" href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download for Windows</a><p class="soft">It leaves your current browser as it is,<br>and uninstalls like any other program</p></div>
+  <p>It leaves your current browser as it is, and uninstalls like any other program.</p>
+  <a class="button" href="https://github.com/starzline198-ux/starzline-browser/releases/latest"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.2 10.6 4v7.5H3zm8.6-1.3L21 2.5v9H11.600zM3 12.500h7.600V20L3 18.900zm8.600 0H21v9l-9.400-1.400z"/></svg>Download for Windows</a>
 </section>
 </main>
 
 <footer><div class="wrap">
-  <p>Starzline isn't connected to Google, Microsoft or Brave. The Orb picture shows Wikipedia's <a href="https://en.wikipedia.org/wiki/Lighthouse">Lighthouse</a> article (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>) with a <a href="https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg">photo by Walter Rademacher, edited by Lämpel</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>).</p>
-  <nav aria-label="More"><a href="https://github.com/starzline198-ux/starzline-browser">GitHub</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/LICENSE">Licence (GPL-3.0)</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/SECURITY.md">Report a security problem</a></nav>
+  <div><a class="brand" href="./"><img src="img/logo.png" alt="" width="26" height="26">Starzline</a>
+  <p>Not connected to Google, Microsoft or Brave. Some pictures show Wikipedia's <a href="https://en.wikipedia.org/wiki/Lighthouse">Lighthouse</a> article (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>) with a <a href="https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg">photo by Walter Rademacher, edited by Lämpel</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>).</p></div>
+  <nav aria-label="More"><a href="https://github.com/starzline198-ux/starzline-browser">GitHub</a><a href="https://github.com/starzline198-ux/starzline-browser/releases">All versions</a><a href="https://github.com/starzline198-ux/starzline-browser/issues/new/choose">Report a problem</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/SECURITY.md">Security</a><a href="https://github.com/starzline198-ux/starzline-browser/blob/main/LICENSE">Licence (GPL-3.0)</a></nav>
 </div></footer>
 </body>
 </html>

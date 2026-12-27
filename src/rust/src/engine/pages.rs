@@ -36,7 +36,7 @@ fn find(url: &str, source: &str, opening: bool, arriving: bool, private: bool) -
 pub fn serve(t: &Rc<Tab>, a: &ICoreWebView2WebResourceRequestedEventArgs) {
     let Some(e) = env::current() else { return }; let url = unsafe { a.Request() }.map(|r| text(|p| unsafe { r.Uri(p) })).unwrap_or_default(); let from = t.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default();
     let mut what = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default(); let opening = unsafe { a.ResourceContext(&mut what) }.is_ok() && what == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
-    let (code, word, body, kind) = match find(&url, &from, opening, t.arriving.get(), t.private) { Some((b, k)) => (200, "OK", b, k), None => (404, "Not found", Cow::Borrowed(&b"There's no Starzline page with that name."[..]), "text/plain; charset=utf-8") };
+    let (code, word, body, kind) = match find(&url, &from, opening, t.arriving.get(), t.private) { Some((b, k)) => (200, "OK", b, k), None if opening => (404, "Not found", Cow::Borrowed(&b"<!doctype html><title>No such page</title><body text=\"#8a8a8a\"><p>There's no Starzline page with that name."[..]), "text/html; charset=utf-8"), None => (404, "Not found", Cow::Borrowed(&b"There's no Starzline page with that name."[..]), "text/plain; charset=utf-8") };
     let head = format!("Content-Type: {kind}\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store"); let s = unsafe { SHCreateMemStream(Some(&body)) };
     match unsafe { e.CreateWebResourceResponse(s.as_ref(), code, &HSTRING::from(word), &HSTRING::from(head)) } { Ok(r) => { let _ = unsafe { a.SetResponse(&r) }; } Err(e) => paths::log(format!("Internal page: {e}")) }
 }

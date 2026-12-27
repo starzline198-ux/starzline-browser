@@ -196,3 +196,6 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Only on the website
+`site/img/orb.png` shows Wikipedia's Lighthouse article (CC BY-SA 4.0) and a [photo by Walter Rademacher, edited by Lämpel](https://commons.wikimedia.org/wiki/File:Aerial_photograph_60D_2012_05_13_8760_DxO_retusche.jpg) (CC BY-SA 3.0). That picture is shared under CC BY-SA 4.0.

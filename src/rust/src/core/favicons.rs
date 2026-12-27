@@ -28,15 +28,15 @@ pub fn bytes(url: &str) -> Option<Vec<u8>> { let h = host_of(url); if h.is_empty
 pub fn get(url: &str) -> Option<Rc<Picture>> {
     let h = host_of(url); if h.is_empty() || url.starts_with("starzline:") { return None }
     if let Some(p) = CACHE.with(|c| c.borrow().map.get(&h).cloned()) { return Some(p) }
-    Some(remember(h, decode(&bytes(url)?, screen())?))
+    Some(remember(h, icon(&bytes(url)?, screen())?))
 }
 fn remember(h: String, p: Picture) -> Rc<Picture> {
     let p = Rc::new(p);
     CACHE.with(|c| { let mut c = c.borrow_mut(); if c.map.insert(h.clone(), p.clone()).is_none() { c.order.push_back(h) } while c.order.len() > 150 { if let Some(o) = c.order.pop_front() { c.map.remove(&o); } } }); p
 }
 pub fn store(url: &str, png: &[u8]) -> Option<Rc<Picture>> {
-    let h = host_of(url); if h.is_empty() { return decode(png, screen()).map(Rc::new) }
-    let _ = write_png(&path_for(&h), &decode(png, KEEP)?); Some(remember(h, decode(png, screen())?))
+    let h = host_of(url); if h.is_empty() { return icon(png, screen()).map(Rc::new) }
+    let _ = write_png(&path_for(&h), &icon(png, KEEP)?); Some(remember(h, icon(png, screen())?))
 }
 pub fn clear() {
     CACHE.with(|c| *c.borrow_mut() = Cache::default());
@@ -81,6 +81,9 @@ pub fn shrink(from: &std::path::Path, to: &std::path::Path, max: u32) -> Result<
     }; go().map_err(|_| "That picture couldn't be opened".into())
 } }
 
+/// Icons from websites have been through the page's process and come out as PNG. Nothing else from a website is opened here.
+pub fn is_png(b: &[u8]) -> bool { b.starts_with(b"\x89PNG\r\n\x1a\n") }
+fn icon(b: &[u8], max: u32) -> Option<Picture> { if is_png(b) { decode(b, max) } else { None } }
 /// Decodes a picture with Windows' own decoder, no wider than `max`. An .ico file holds several sizes: the one that suits best is used.
 pub fn decode(data: &[u8], max: u32) -> Option<Picture> {
     let go = || -> Result<Picture, String> {

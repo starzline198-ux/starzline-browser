@@ -11,7 +11,10 @@ fn run(what: &str, args: Option<&str>) {
     if r.0 as isize <= 32 { log(format!("Windows couldn't open something (code {})", r.0 as isize)) }
 }
 /// Opening a program runs it, so this goes through the normal route where Windows can warn first.
-pub fn open_file(path: &str) { run(path, None) }
+/// A name with no ending could be completed to that of a program beside it, so that one is only shown.
+pub fn open_file(path: &str) { if Path::new(path).extension().is_none() { show_in_folder(path) } else { run(path, None) } }
+/// A plain Windows question, with the safe answer ready.
+pub fn sure(text: &str) -> bool { use windows::Win32::UI::WindowsAndMessaging::*; unsafe { MessageBoxW(Some(GetForegroundWindow()).filter(|h| { let mut pid = 0; GetWindowThreadProcessId(*h, Some(&mut pid)); pid == std::process::id() }), &HSTRING::from(text), w!("Starzline"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES } }
 pub fn open_uri(uri: &str) { run(uri, None) }
 /// Our own file explorer, if this person has it opening their folders. File Explorer ignores that choice when it's started by name.
 fn starzline_files() -> Option<PathBuf> { unsafe {
@@ -26,9 +29,10 @@ pub fn show_in_folder(path: &str) {
         let mut c = std::process::Command::new(exe); if p.exists() { c.arg("--select").arg(p); } else { c.arg(p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(downloads::folder)); }
         match c.spawn() { Ok(_) => return, Err(e) => log(format!("Starzline Files didn't open: {e}")) }
     }
-    if p.exists() { return run("explorer.exe", Some(&format!("/select,\"{path}\""))) }
+    let explorer = format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())); // in full, or a download with that name could be found first
+    if p.exists() { return run(&explorer, Some(&format!("/select,\"{path}\""))) }
     let dir = p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(downloads::folder);
-    run("explorer.exe", Some(&format!("\"{}\"", dir.display())));
+    run(&explorer, Some(&format!("\"{}\"", dir.display())));
 }
 /// Lets the person drag a file out of Starzline, as from a folder. Returns when they let go. The file can be copied or linked, never moved.
 pub fn drag_file(h: windows::Win32::Foundation::HWND, path: &str) -> bool { unsafe {

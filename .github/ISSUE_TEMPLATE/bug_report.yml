@@ -1,0 +1,29 @@
+name: Bug report
+description: Something doesn't work the way it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please don't include passwords, keys or private pages. For security problems, use the Security tab instead."
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: And what did you expect instead? }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: How to make it happen, placeholder: "1. Open...\n2. Click..." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Starzline version, description: "Menu, then Settings, then About", placeholder: "1.0.0" }
+    validations: { required: true }
+  - type: input
+    id: windows
+    attributes: { label: Windows version, description: "Press Win+R and type winver", placeholder: "Windows 11 24H2" }
+    validations: { required: true }
+  - type: dropdown
+    id: elsewhere
+    attributes: { label: Does the same thing happen in Chrome or Edge?, options: ["No", "Yes", "Haven't tried", "Doesn't apply"] }
+  - type: textarea
+    id: more
+    attributes: { label: Anything else, description: "Pictures help. If you attach starzline.log, read it first and take out anything private." }

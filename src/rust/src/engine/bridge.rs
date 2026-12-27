@@ -59,6 +59,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "background.pick" => {
             let Some(f) = dialogs::open_file(owner, &[("Pictures", "*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif")], "Choose a background") else { return Ok(false.into()) }; let to = paths::file("background.img"); exec::background(move || favicons::shrink(&f, &to, 2560)).await.unwrap_or_else(|| oops("That picture couldn't be opened"))?; settings::set("background", "image".into())?; true.into()
         }
+        "update.check" => crate::update::check().await.into(),
         // history
         "history" => list(history::search(s(&a["text"]), a["from"].as_i64().unwrap_or(0), a["to"].as_i64().unwrap_or(0), 150, a["offset"].as_i64().unwrap_or(0))), "history.delete" => { for i in a["ids"].as_array().into_iter().flatten().filter_map(Value::as_i64) { history::delete_visit(i) } Value::Null }
         // bookmarks

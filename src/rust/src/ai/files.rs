@@ -20,6 +20,7 @@ pub fn from_text(name: &str, content: &str) -> Res<Made> {
         if !ext.is_empty() && ext.len() < 6 { return Err("Text files can be .txt, .md, .csv, .json or .html. For Excel, use save_data.".into()) }
         ext = "txt".into();
     }
+    let safe; let content = if ext == "csv" { safe = tame(content); &safe } else { content };
     Ok(Made { name: safe_name(name, &ext), bytes: utf8(content, ext == "csv"), about: shell::size(content.len() as f64) })
 }
 
@@ -40,11 +41,17 @@ pub fn from_rows(name: &str, format: &str, rows: &[Row], columns: &[String]) -> 
 fn cell(r: &Row, c: &str) -> String { match r.get(c) { None | Some(Value::Null) => String::new(), Some(Value::String(s)) => s.clone(), Some(v) => v.to_string() } }
 /// Excel needs the mark at the start to read accents.
 fn utf8(s: &str, mark: bool) -> Vec<u8> { if mark { [b"\xEF\xBB\xBF", s.as_bytes()].concat() } else { s.into() } }
+/// The same guard for a table written out as text: every cell is taken apart and written again.
+fn tame(s: &str) -> String {
+    let (mut out, mut cell, mut quoted, mut it) = (String::new(), String::new(), false, s.chars().peekable());
+    while let Some(c) = it.next() { match c { '"' if quoted && it.peek() == Some(&'"') => { it.next(); cell.push('"') } '"' if quoted || cell.is_empty() => quoted = !quoted, ',' | ';' | '\t' | '\n' if !quoted => { let end = if cell.ends_with('\r') && c == '\n' { cell.pop(); "\r" } else { "" }; out += &csv(&std::mem::take(&mut cell)); out += end; out.push(c) } _ => cell.push(c) } }
+    out + &csv(&cell)
+}
 fn csv(s: &str) -> String {
     // text from a website that starts like a formula would run when the file is opened in a spreadsheet
     let number = || { let n = s.strip_prefix(['-', '+']).unwrap_or(s); let n = n.strip_suffix('%').unwrap_or(n); !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') };
     let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) && !number() { format!("'{s}") } else { s.into() };
-    if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    if s.contains([',', ';', '\t', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 /// Whether Excel can hold this as a number without changing how it looks: no leading zeros, not too many digits.
 fn plain_number(s: &str) -> bool {

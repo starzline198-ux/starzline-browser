@@ -37,7 +37,10 @@ pub struct El {
     /// Shown after resting on it. The first of several lines is the heading.
     pub tip: String, pub text_cursor: bool, pub hand: bool, /// Keeps the arrow where buttons get a finger, for things that can be dragged.
     pub arrow: bool,
+    /// When it came up under the pointer by itself. A click meant for something else just before then doesn't count.
+    pub since: Option<Instant>,
 }
+const TOO_SOON: std::time::Duration = std::time::Duration::from_millis(600);
 impl El { fn live(&self) -> bool { self.click.is_some() || self.press.is_some() || self.middle.is_some() || self.right.is_some() || !self.tip.is_empty() || self.text_cursor } }
 
 #[derive(Clone, Copy)]
@@ -144,7 +147,7 @@ impl Surface {
             WM_MOUSELEAVE if cfg!(debug_assertions) && std::env::var_os("STARZLINE_TEST_HOVER").is_some() => {}
             WM_MOUSELEAVE => { self.st.borrow_mut().tracking = false; self.set_hot(None) }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                popup::hide_tip(); popup::pressed_in(h); let e = self.hit(x, y); { let mut s = self.st.borrow_mut(); if let Some(t) = s.tip.take() { t.cancel() } s.ring = false; s.down = e.as_ref().filter(|e| !e.off).map(|e| e.id.clone()) } self.redraw(); let g = self.grab.borrow().clone(); if g.is_some() || e.as_ref().is_some_and(|e| !e.off) { unsafe { SetCapture(h); } } if let Some(f) = g { f(x, y, m == WM_LBUTTONDBLCLK) }
+                popup::hide_tip(); popup::pressed_in(h); let e = self.hit(x, y); if e.as_ref().is_some_and(|e| e.since.is_some_and(|t| t.elapsed() < TOO_SOON)) { return Some(LRESULT(0)) } { let mut s = self.st.borrow_mut(); if let Some(t) = s.tip.take() { t.cancel() } s.ring = false; s.down = e.as_ref().filter(|e| !e.off).map(|e| e.id.clone()) } self.redraw(); let g = self.grab.borrow().clone(); if g.is_some() || e.as_ref().is_some_and(|e| !e.off) { unsafe { SetCapture(h); } } if let Some(f) = g { f(x, y, m == WM_LBUTTONDBLCLK) }
                 if let Some(e) = e.filter(|e| !e.off) { if m == WM_LBUTTONDBLCLK && let Some(f) = &e.double { f(); return Some(LRESULT(0)) } if let Some(f) = &e.press { f(x - e.rect.x) } }
             }
             WM_LBUTTONUP => {

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Event { Setting(String), Bookmarks, Downloads, Theme, EngineLost }
+pub enum Event { Setting(String), Bookmarks, Downloads, Theme, EngineLost, Update }
 
 type Listener = Rc<dyn Fn(&Event)>;
 thread_local! { static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) }; }

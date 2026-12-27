@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_RETURN}
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 type Question = Rc<RefCell<Option<Give<Approval>>>>;
-enum Line { Hello, Mine(String), Said(String), Step(&'static str, String), Note(String, bool), Wait, File(Rc<Made>, Option<String>), Ask(String, bool, Question) }
+enum Line { Hello, Mine(String), Said(String), Step(&'static str, String), Note(String, bool), Wait, File(Rc<Made>, Option<String>), Ask(String, bool, Question, Instant) }
 pub struct Orb { /** When the panel was opened. */ born: Cell<Instant>, me: Weak<Orb>, win: Weak<Window>, surface: RefCell<Option<Rc<Surface>>>, edit: RefCell<Option<Rc<Edit>>>, agent: RefCell<Option<Rc<Agent>>>, log: RefCell<Vec<Line>>, scroll: Cell<f32>, stick: Cell<bool>, most: Cell<f32>, running: RefCell<Option<Stop>>, since: Cell<Instant>, turn: Cell<u32>, /// Which groups of steps are unfolded, by the place of their first step.
     open: RefCell<HashSet<usize>>, texts: RefCell<Vec<Block>>, picked: Cell<Option<(Spot, Spot)>>, from: Cell<Option<(f32, f32)>>, area: Cell<Rect> }
 /// Text on the panel that can be selected: which line of the chat, where it is, and what it says.
@@ -45,6 +45,7 @@ impl Orb {
     }
     pub fn surface(&self) -> Rc<Surface> { self.surface.borrow().clone().expect("the panel has been made") }
     pub fn hwnd(&self) -> HWND { self.surface.borrow().as_ref().map(|s| s.hwnd()).unwrap_or_default() }
+    pub fn retint(&self) { if let Some(a) = &*self.agent.borrow() { a.retint() } }
     pub fn redraw(&self) { if let Some(s) = &*self.surface.borrow() { s.redraw() } }
     pub fn has_focus(&self) -> bool { let f = unsafe { GetFocus() }; !f.is_invalid() && (f == self.hwnd() || self.edit.borrow().as_ref().is_some_and(|e| e.hwnd() == f)) }
     pub fn focus(&self) { if client::ready() && let Some(e) = &*self.edit.borrow() { e.focus() } }
@@ -54,6 +55,8 @@ impl Orb {
     fn reset(self: &Rc<Self>) { self.stop(); self.running.take(); self.turn.set(self.turn.get() + 1); if let Some(w) = self.win.upgrade() { *self.agent.borrow_mut() = Some(Agent::new(&w, Rc::new(Voice { orb: self.me.clone(), turn: self.turn.get() }))) } *self.log.borrow_mut() = vec![Line::Hello]; self.open.borrow_mut().clear(); self.picked.set(None); self.scroll.set(0.0); self.stick.set(false); self.redraw() }
 
     fn send_typed(self: &Rc<Self>) { let t = self.edit.borrow().as_ref().map(|e| e.text()).unwrap_or_default(); self.send(t) }
+    /// A question about words from a page. Orb is told they're the page's, not the person's.
+    pub fn send_about(self: &Rc<Self>, question: &str, words: &str) { if let Some(a) = &*self.agent.borrow() { a.quote(words) } self.send(format!("{question} {}", words.trim())) }
     pub fn send(self: &Rc<Self>, text: String) {
         let text = text.trim().to_string(); if text.is_empty() || self.running.borrow().is_some() || !client::ready() { return } if let Some(e) = &*self.edit.borrow() { e.set("") } let Some(agent) = self.agent.borrow().clone() else { return };
         { let mut l = self.log.borrow_mut(); if matches!(l.first(), Some(Line::Hello)) { l.clear() } l.push(Line::Mine(text.clone())); l.push(Line::Wait) } let stop = Stop::default(); *self.running.borrow_mut() = Some(stop.clone()); self.since.set(Instant::now()); self.stick.set(true); self.picked.set(None); self.redraw(); let (me, turn) = (self.clone(), self.turn.get());
@@ -114,9 +117,9 @@ impl Orb {
                 y += 10.0; let r = Rect::new(PAD, y, w, 56.0); ui.pen.fill(r, 12.0, p.field); let label = if saved.is_some() { "Show in folder" } else { "Download" }; let bw = button_width(label, true); let me = self.clone(); let name = if saved.is_some() { label.into() } else { format!("Download {}", f.name) }; let br = Rect::new(r.right() - bw - 10.0, r.y + 13.0, bw, 30.0);
                 ui.wide_button(br, true, false, El { say: name, ..act(format!("file{n}"), label, move || me.save(n)) }); ui.pen.icon("file", Rect::new(r.x + 13.0, r.y, 20.0, r.h), 20.0, p.accent_text); let t = Rect::new(r.x + 44.0, r.y + 9.0, br.x - r.x - 52.0, 19.0); ui.line(&f.name, t, font(13.0), p.text); ui.note(&f.name, t); let t = Rect { y: r.y + 28.0, h: 18.0, ..t }; ui.line(&f.about, t, font(12.0), p.text2); ui.note(&f.about, t); y += r.h + 2.0
             }
-            Line::Ask(q, site, give) => {
+            Line::Ask(q, site, give, since) => {
                 y += 10.0; let t = layout(q, body, w - 26.0, true, Align::Left); let th = t.size().1; let opts: &[(&str, Approval)] = if *site { &[("Allow", Approval::Once), ("Allow on this site", Approval::Site), ("Don't", Approval::No)] } else { &[("Allow", Approval::Once), ("Don't", Approval::No)] }; let r = Rect::new(PAD, y, w, th + 64.0); ui.pen.outline(r, 12.0, 1.5, p.accent); ui.draw_text(r.x + 13.0, r.y + 11.0, &t, p.text); ui.note(q, Rect::new(r.x + 13.0, r.y + 11.0, w - 26.0, th)); let mut x = r.x + 13.0;
-                for (label, a) in opts { let (me, g, a) = (self.clone(), give.clone(), *a); x += ui.text_button(x, r.y + th + 22.0, 30.0, a == Approval::Once, act(format!("answer{label}"), *label, move || { let g1 = g.borrow_mut().take(); if let Some(g) = g1 { g.give(a) } me.log.borrow_mut().retain(|l| !matches!(l, Line::Ask(..))); me.redraw() })) + 7.0 } y += r.h + 2.0
+                for (label, a) in opts { let (me, g, a) = (self.clone(), give.clone(), *a); x += ui.text_button(x, r.y + th + 22.0, 30.0, a == Approval::Once, El { since: Some(*since), ..act(format!("answer{label}"), *label, move || { let g1 = g.borrow_mut().take(); if let Some(g) = g1 { g.give(a) } me.log.borrow_mut().retain(|l| !matches!(l, Line::Ask(..))); me.redraw() }) }) + 7.0 } y += r.h + 2.0
             }
         } } y
     }
@@ -157,9 +160,11 @@ impl Orb {
         match downloads::save_made(&f.name, &f.bytes) { Ok(p) => { if let Some(Line::File(_, s)) = self.log.borrow_mut().get_mut(n) { *s = Some(p) } } Err(e) => { log(format!("Saving file: {e}")); if let Some(w) = self.win.upgrade() { w.toast(&format!("Couldn't save the file: {e}")) } } } self.redraw()
     }
     /// Words from Orb, with just enough formatting for chat: bold, code, links, headings and lists.
+    /// The model writes these links, and a page may have told it what to put in them, so one it made up is shown in full first.
+    fn open_link(self: &Rc<Self>, win: &std::rc::Weak<Window>, u: &str) { let Some(w) = win.upgrade() else { return }; let known = self.agent.borrow().as_ref().is_some_and(|a| a.knows(u)); if known || shell::sure(&format!("Orb wrote this address itself. Open it?\n\n{u}")) { w.open_tab(Some(u), true, None); } }
     fn draw_words(self: &Rc<Self>, ui: &mut Ui, n: usize, md: &str, x: f32, y: f32, w: f32, f: Font) -> f32 {
         let r = format(md); let t: Text = layout(&r.text, f, w, true, Align::Left); for (a, l) in &r.bold { t.embolden(*a, *l) } for (a, l) in &r.code { t.mono(*a, *l) } let p = ui.p; let links: Vec<(u32, u32, Color)> = r.links.iter().map(|l| (l.0, l.1, p.accent_text)).collect(); let h = t.size().1; self.block(ui, n, Rect::new(x, y, w, h), x, y, &t, &r.text); ui.pen.rich(x, y, &t, p.text, &links); self.text_el(ui, format!("said{n}"), &r.text, Rect::new(x, y, w, h));
-        for (i, (a, l, url)) in r.links.iter().enumerate() { for (j, b) in t.boxes(*a, *l).into_iter().enumerate() { let (win, u) = (self.win.clone(), url.clone()); let words: String = String::from_utf16_lossy(&r.text.encode_utf16().skip(*a as usize).take(*l as usize).collect::<Vec<_>>()); ui.add(El { rect: Rect::new(x + b.x, y + b.y, b.w, b.h), hand: true, tip: url.clone(), ..act(format!("link{n}.{i}.{j}"), words, move || if let Some(w) = win.upgrade() { w.open_tab(Some(&u), true, None); }) }) } } h
+        for (i, (a, l, url)) in r.links.iter().enumerate() { for (j, b) in t.boxes(*a, *l).into_iter().enumerate() { let (me, win, u) = (self.clone(), self.win.clone(), url.clone()); let words: String = String::from_utf16_lossy(&r.text.encode_utf16().skip(*a as usize).take(*l as usize).collect::<Vec<_>>()); ui.add(El { rect: Rect::new(x + b.x, y + b.y, b.w, b.h), hand: true, tip: url.clone(), ..act(format!("link{n}.{i}.{j}"), words, move || me.open_link(&win, &u)) }) } } h
     }
 }
 
@@ -198,7 +203,7 @@ impl View for Voice {
     fn text(&self, s: &str) { self.add(|l| match l.last_mut() { Some(Line::Said(t)) => *t = s.into(), _ => l.push(Line::Said(s.into())) }) }
     fn step(&self, icon: &'static str, s: String) { self.add(|l| l.push(Line::Step(icon, s))) }
     fn file(&self, f: Made) { self.add(|l| l.push(Line::File(Rc::new(f), None))) }
-    fn ask(&self, q: String, site: bool) -> Later<Approval> { let (g, l) = later(); self.add(|x| x.push(Line::Ask(q, site, Rc::new(RefCell::new(Some(g)))))); if let Some(o) = self.orb.upgrade() { o.stick.set(true) } l }
+    fn ask(&self, q: String, site: bool) -> Later<Approval> { let (g, l) = later(); self.add(|x| x.push(Line::Ask(q, site, Rc::new(RefCell::new(Some(g))), Instant::now()))); if let Some(o) = self.orb.upgrade() { o.stick.set(true) } l }
 }
 
 #[cfg(test)]

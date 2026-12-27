@@ -16,7 +16,7 @@ pub async fn settle(t: &Rc<Tab>, grace: u32) {
     sleep(grace).await; let end = Instant::now() + Duration::from_secs(12); while !t.awake() && Instant::now() < end { sleep(40).await }
     while Instant::now() < end { if t.eval(CALM.into(), 2500).await == Ok(Value::Bool(true)) { return } sleep(60).await }
 }
-async fn ensure(t: &Rc<Tab>) -> Res<()> { t.eval(format!("globalThis.__sz||({SCRIPT})"), 5000).await.map(|_| ()) }
+async fn ensure(t: &Rc<Tab>) -> Res<()> { t.eval(format!("globalThis.__sz||({SCRIPT});__sz.tint({})", json!(crate::ui::theme::accent_hex(t.private)[0])), 5000).await.map(|_| ()) }
 pub async fn read(t: &Rc<Tab>, most: usize) -> Res<Value> { ensure(t).await?; t.eval(format!("__sz.read({most})"), 8000).await }
 /// Where these words are on the page that's open.
 pub async fn find_here(t: &Rc<Tab>, words: &str) -> Res<Value> { ensure(t).await?; t.eval(format!("__sz.here({})", json!(words)), 6000).await }
@@ -25,6 +25,7 @@ pub async fn find_on_site(t: &Rc<Tab>, words: &str) -> Res<Value> { ensure(t).aw
 pub async fn locate(t: &Rc<Tab>, n: i64) -> Res<Value> { ensure(t).await?; let e = t.eval(format!("__sz.locate({n})"), 5000).await?; if e.is_null() { Err(format!("Element {n} is gone. Read the page again.")) } else { Ok(e) } }
 /// Glides the cursor to a point. The page shows where Orb is about to act before it acts.
 async fn glide(t: &Rc<Tab>, e: &Value) -> Res<()> { t.eval(format!("__sz.glide({:.2},{:.2})", e["x"].as_f64().unwrap_or(0.0), e["y"].as_f64().unwrap_or(0.0)), 5000).await.map(|_| ()) }
+pub async fn tint(t: &Rc<Tab>) { if t.awake() && omnibox::is_web_url(&t.address()) { let _ = ensure(t).await; } }
 pub async fn show(t: &Rc<Tab>, on: bool) { if t.awake() && omnibox::is_web_url(&t.address()) && ensure(t).await.is_ok() { let _ = t.eval(if on { "__sz.on()" } else { "__sz.off()" }.into(), 1500).await; } }
 
 pub async fn click(t: &Rc<Tab>, n: i64) -> Res<()> {

@@ -1,22 +1,80 @@
-# Starzline Browser
+<p align="center"><img src="site/img/logo.png" width="88" alt=""></p>
+<h1 align="center">Starzline Browser</h1>
+<p align="center">A free browser for Windows that feels like Chrome and puts tabs you aren't using to sleep.</p>
+<p align="center"><b><a href="https://github.com/starzline198-ux/starzline-browser/releases/latest">Download for Windows</a></b> · <a href="https://starzline198-ux.github.io/starzline-browser/">Website</a> · <a href="PRIVACY.md">Privacy</a> · <a href="CHANGELOG.md">What's new</a></p>
 
-A browser for Windows that feels like Chrome and uses less memory. Google is the default search engine.
+![Starzline's new tab page](site/img/newtab-dark.png)
 
-**To install:** run `Starzline-Setup-1.0.0.exe`. It installs for you only, needs no administrator, and adds a desktop and Start menu shortcut. Windows 10 (1809) or 11, 64-bit. If the PC doesn't have Microsoft WebView2, setup downloads it.
+Starzline is written in Rust. It draws its own window and shows web pages with Microsoft WebView2, the same Chromium engine as Edge, so sites work the way they do in Chrome.
 
-Windows may say "Windows protected your PC", because the file isn't signed by a company it knows yet. Choose **More info**, then **Run anyway**, only if the file came straight from someone you trust.
+## Install
+
+1. Download `Starzline-Setup-1.0.0.exe` from the [latest release](https://github.com/starzline198-ux/starzline-browser/releases/latest).
+2. Run it. It installs just for you and doesn't need an administrator.
+
+**You need** Windows 11, or Windows 10 version 1809 or later, 64-bit. If Microsoft WebView2 is missing, setup downloads it. Windows 11 already has it.
+
+### "Windows protected your PC"
+
+Windows shows this for programs that aren't signed and that few people have downloaded yet. Starzline is new and isn't signed, so you'll see it.
+
+To check that your download is the real one, compare its SHA-256 with the one on the release page. In PowerShell:
+
+```powershell
+Get-FileHash .\Starzline-Setup-1.0.0.exe
+```
+
+If they match, choose **More info**, then **Run anyway**. If they don't, delete the file. You can also [build it yourself](#build-it-yourself).
 
 ## What it does
-- **Sleeping tabs.** Tabs you leave are frozen after a minute and suspended after five. They come back where you left them. Tabs with sound, downloads or unsent typing are left alone. The Memory manager shows real figures for every tab.
-- **Shield** blocks ads and trackers before they load.
-- **Orb**, a built-in assistant that can read a page, click, type, and turn lists and tables into Excel, CSV and other files. It asks before doing anything that matters. It needs a free OpenRouter account, or another provider.
-- **Moving in** from Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox or Zen: bookmarks, history, download list and favourite sites.
-- Colours, light and dark, your own background photo, private windows, bookmarks, history, downloads, and Chrome's shortcuts.
+
+- **Puts tabs to sleep.** Tabs you leave are frozen after a minute and suspended after five, and come back where you left them. Tabs with sound, a download or unsent typing are left alone. The Memory manager shows measured figures for every tab.
+- **Blocks ads and trackers** before they load. This is called Shield, and you can turn it off for any site.
+- **Orb, an assistant that can use the page.** It reads, clicks, types, and turns lists into Excel or CSV files. It asks before anything that matters. You bring your own AI account, or run a model on your PC with Ollama.
+- **Moves you in** from Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox or Zen: bookmarks, history, download list and favourite sites.
+- **Runs extensions** you bring over from Chrome, Edge or Brave, or add from a file.
+- **Updates in one click.** A bar tells you when there's a new version. Press Update, and Starzline installs it, opens again and brings your tabs back. Every update is signed, and one that isn't is refused.
+- **Looks how you like.** Light, true black, wallpapers, or your own photo.
 
 ## What it doesn't do
-- Bring over sign-ins. Browsers lock those to themselves. Passwords can come over as the file Google or Chrome lets you download.
-- Install extensions from the Chrome Web Store. Unpacked extensions work.
-- Update itself yet. The web engine is kept up to date by Microsoft.
-- Make you anonymous. Private windows save nothing on this PC, but websites, your employer or your internet provider can still see what you do.
 
-Measured results against Chrome and Brave: [docs/PERFORMANCE.md](docs/PERFORMANCE.md). To work on it, start with [CLAUDE.md](CLAUDE.md).
+- **Install from the Chrome Web Store.** Its button doesn't work here. Extensions you bring over don't update by themselves either.
+- **Bring over your sign-ins.** Browsers lock those to themselves. Passwords can come over as the file Google or Chrome lets you save.
+- **Make you anonymous.** Private windows save nothing on this PC, but websites, your employer and your internet provider can still see what you do.
+- **Run on Mac, Linux or phones.**
+
+## Memory and speed
+
+<!-- PERFORMANCE -->
+
+## Privacy
+
+Starzline itself sends no usage data. Your search engine gets what you type in the address bar, unless you turn that off, and Orb sends page text to the AI provider you set up, only after you ask it something. Microsoft's engine may send some data to Microsoft. [PRIVACY.md](PRIVACY.md) lists everything.
+
+## Starzline Files
+
+The code for Starzline Files, a small file explorer with the same look, is here too. It isn't in the browser's setup file. See [docs/FILES.md](docs/FILES.md).
+
+## Build it yourself
+
+You need Windows, [Git for Windows](https://git-scm.com/download/win) and [Node.js](https://nodejs.org) 22 or later. Everything else is downloaded into the project's own `.tools` folder.
+
+```powershell
+git clone https://github.com/starzline198-ux/starzline-browser
+cd starzline-browser
+npm ci
+powershell -ExecutionPolicy Bypass -File tools/setup.ps1
+powershell -ExecutionPolicy Bypass -File tools/release.ps1
+```
+
+The setup file appears in `dist`. [CLAUDE.md](CLAUDE.md) is a short map of the code, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) goes further.
+
+## Help out
+
+Bugs and ideas: [open an issue](https://github.com/starzline198-ux/starzline-browser/issues/new/choose). Code: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md), not a public issue.
+
+## Licence
+
+[GPL-3.0](LICENSE). You can use, change and share Starzline, and copies you share must stay open source. Other people's work inside it is credited in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+Starzline isn't connected to Google, Microsoft or Brave.

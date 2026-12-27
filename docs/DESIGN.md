@@ -8,9 +8,6 @@ Dark is true black with neutral greys on it. Dark blue is the original twilight 
 - One accent at a time, used for the thing to press and for where you are. Accents are named after real stars; Capella gold is the default.
 - The frame leans about a quarter of the way towards the colour of the site you're on. It can be turned off.
 
-## Type
-Segoe UI Variable, which is in Windows. Light and large for the clock and the memory figure, semibold for titles, 13 to 15 px for everything else. Sentence case everywhere.
-
 ## Shape and depth
 Corners: 9 for tabs and buttons, 12 to 13 for cards, 18 for the search box. Only things that float have a shadow: the front tab, menus and the search box. Rows are separated by space or a hairline, not boxes.
 
@@ -27,7 +24,7 @@ Plain, short, honest. Say what happens: "Suspend background tabs". Errors say wh
 Look at it dark and light, at 1240 and 620 px wide, at 100% and 200% scaling, with the keyboard only, and with long titles.
 
 ## Type
-Figtree, in two weights, packed into the program (`src/web/static/fonts`). `gfx.rs` gives it to DirectWrite for what we draw and to GDI for the text boxes; the pages load the same files.
+Figtree, in two weights: light and large for the clock and the memory figure, semibold for titles, 13 to 15 px for everything else. Sentence case everywhere. It's packed into the program (`src/web/static/fonts`). `gfx.rs` gives it to DirectWrite for what we draw and to GDI for the text boxes; the pages load the same files.
 
 ## Movement
 Things react to the person, then go completely still. Nothing loops while idle. Frames follow the screen (`ui/clock.rs`), and values settle on a spring that keeps its speed when it changes direction (`Anim` in `ui/surface.rs`). Menus and panels fade and slide in and close at once. Windows' own "Animation effects" setting turns it all off.

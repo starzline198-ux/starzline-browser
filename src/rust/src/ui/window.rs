@@ -33,13 +33,13 @@ pub struct Window {
     pub tabs: RefCell<Vec<Rc<Tab>>>, active: RefCell<Option<Rc<Tab>>>, pub closed: RefCell<Vec<(SavedTab, usize)>>, orphans: RefCell<Vec<Rc<Tab>>>,
     pub strip: Strip, pub address: Address, pub downloads_panel: RefCell<Option<Rc<Popup>>>, notice: RefCell<Option<Notice>>,
     full_by_page: Cell<bool>, full_by_person: Cell<bool>, before: Cell<Option<(WINDOWPLACEMENT, i32)>>, pub web_focus: Cell<bool>, last_focus: Cell<HWND>, closing: Cell<bool>, sure: Cell<bool>, ready: Cell<bool>,
-    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>, orb_in: Cell<f32>, orb_woke: Cell<Option<Instant>>,
+    frame: Cell<Color>, frame_now: Cell<Color>, loading: Cell<Option<(bool, Instant)>>, /** The question being asked, and since when. */ prompted: RefCell<Option<(Weak<Prompt>, Instant)>>, orb_in: Cell<f32>, orb_woke: Cell<Option<Instant>>,
 }
 
 impl Window {
     pub fn create(private: bool) -> Option<Rc<Self>> {
         let frame = theme::palette(private).frame;
-        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), surface: Default::default(), orb: Default::default(), orb_in: Cell::new(0.0), orb_woke: Cell::new(None), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
+        let w = Rc::new_cyclic(|me| Self { private, me: me.clone(), prompted: Default::default(), surface: Default::default(), orb: Default::default(), orb_in: Cell::new(0.0), orb_woke: Cell::new(None), tabs: Default::default(), active: Default::default(), closed: Default::default(), orphans: Default::default(), strip: Default::default(), address: Default::default(), downloads_panel: Default::default(), notice: Default::default(), full_by_page: Cell::new(false), full_by_person: Cell::new(false), before: Cell::new(None), web_focus: Cell::new(false), last_focus: Default::default(), closing: Cell::new(false), sure: Cell::new(false), ready: Cell::new(false), frame: Cell::new(frame), frame_now: Cell::new(frame), loading: Cell::new(None) });
         let ((x, y, cx, cy), max) = place(private); let (a, b) = (w.me.clone(), w.me.clone());
         let hook = Box::new(move |h: HWND, m: u32, wp: WPARAM, lp: LPARAM| a.upgrade().and_then(|w| w.message(h, m, wp, lp)));
         let s = Surface::new(None, if private { "Starzline (Private)" } else { "Starzline" }, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, Default::default(), (x, y, cx, cy), private, Some(hook), move |ui| if let Some(w) = b.upgrade() { w.draw(ui) })?; let h = s.hwnd();
@@ -67,7 +67,9 @@ impl Window {
 
     fn rows(&self) -> (f32, f32) { if settings::cur().density == "compact" { (38.0, 38.0) } else { (42.0, 44.0) } }
     fn shows_marks(&self) -> bool { let Some(t) = self.active() else { return false }; let s = settings::cur(); let u = t.url.borrow(); (s.bookmark_bar == "always" || s.bookmark_bar == "newtab" && !self.private && (u.starts_with("starzline://newtab") || u.is_empty())) && !bookmarks::root().bar.kids().is_empty() }
-    fn prompt(&self) -> Option<Rc<Prompt>> { self.active().and_then(|t| t.prompts.borrow().first().cloned()) }
+    fn prompt(&self) -> Option<Rc<Prompt>> { self.active().and_then(|t| t.prompts.borrow().first().cloned()).or_else(|| if self.private { None } else { crate::update::notice() }) }
+    /// Closing it was agreed to, downloads and all.
+    pub fn let_go(&self) { self.sure.set(true) }
     fn top(&self) -> f32 { if self.full() { return 0.0 } let (a, b) = self.rows(); a + b + if self.shows_marks() { 36.0 } else { 0.0 } + if self.prompt().is_some() { 46.0 } else { 0.0 } }
     fn side(&self) -> f32 { if self.orb.borrow().is_some() && !self.full() { SIDE } else { 0.0 } }
     /// Where the page goes.
@@ -125,8 +127,9 @@ impl Window {
         ui.icon_button(r, icon, size, c, El { off, auto: if name == "Menu" { "Menu" } else { "" }, tip: if keys.is_empty() { name.into() } else { format!("{name} ({})", menus::pretty(&keys)) }, ..act(id, name, move || if let Some(w) = me.upgrade() { f(&w) }) })
     }
     fn draw_prompt(&self, ui: &mut Ui, t: &Rc<Tab>, q: &Rc<Prompt>, r: Rect) {
-        let p = ui.p; ui.pen.fill(r, 0.0, p.surface); let mut x = r.right() - 36.0; let y = r.y + 7.0; let (a, b) = (t.clone(), q.clone()); ui.icon_button(Rect::new(x, y + 1.0, 28.0, 28.0), "x", 15.0, p.text, act("dismiss", "Dismiss", move || a.dismiss(&b)));
-        for (label, run, main) in q.buttons.iter().rev() { x -= button_width(label, *main) + 8.0; let (a, b, f) = (t.clone(), q.clone(), run.clone()); ui.text_button(x, y, 30.0, *main, act(format!("ask{label}"), *label, move || { f(); a.dismiss(&b) })); }
+        let since = { let mut p = self.prompted.borrow_mut(); if p.as_ref().is_none_or(|x| x.0.as_ptr() != Rc::as_ptr(q)) { *p = Some((Rc::downgrade(q), Instant::now())) } p.as_ref().map(|x| x.1) };
+        let p = ui.p; ui.pen.fill(r, 0.0, p.surface); let mut x = r.right() - 36.0; let y = r.y + 7.0; let (a, b) = (t.clone(), q.clone()); ui.icon_button(Rect::new(x, y + 1.0, 28.0, 28.0), "x", 15.0, p.text, act("dismiss", "Dismiss", move || { a.dismiss(&b); crate::update::dismiss(&b) }));
+        for (label, run, main) in q.buttons.iter().rev() { x -= button_width(label, *main) + 8.0; let (a, b, f) = (t.clone(), q.clone(), run.clone()); ui.text_button(x, y, 30.0, *main, El { since, ..act(format!("ask{label}"), *label, move || { f(); a.dismiss(&b) }) }); }
         ui.pen.icon(q.icon, Rect::new(14.0, y, 17.0, 30.0), 17.0, p.accent_text); let tr = Rect::new(42.0, y, (x - 50.0).max(10.0), 30.0); ui.line(&q.text, tr, font(13.0), p.text); ui.note(&q.text, tr)
     }
     /// A thin ray under the toolbar with a small star at its head. The engine doesn't report real progress, so it only ever says "working" and "done".
@@ -187,7 +190,11 @@ impl Window {
         }
     } }
 
-    pub fn page_fullscreen(self: &Rc<Self>, on: bool) { self.fullscreen(on, self.full_by_person.get()) }
+    pub fn page_fullscreen(self: &Rc<Self>, on: bool) {
+        let was = self.full_by_page.get(); self.fullscreen(on, self.full_by_person.get());
+        // so that a page can't pass itself off as the browser or as Windows
+        if on && !was && let Some(t) = self.active() { self.toast(&format!("{} is full screen. Press Esc to leave.", crate::core::omnibox::short_host(&crate::core::omnibox::host_of(&t.address())))) }
+    }
     fn fullscreen(self: &Rc<Self>, page: bool, person: bool) {
         let was = self.full(); let h = self.hwnd(); let on = page || person; if on == was { self.full_by_page.set(page); self.full_by_person.set(person); return } self.address.close(); popup::close_all();
         unsafe {
@@ -202,7 +209,7 @@ impl Window {
 
     /// Opens a tab beside the one that asked for it, or at the end. No address leaves it empty, for a page that is opening a window itself.
     pub fn open_tab(self: &Rc<Self>, url: Option<&str>, front: bool, opener: Option<&Rc<Tab>>) -> Rc<Tab> {
-        let t = Tab::new(self, self.private); if let Some(u) = url { *t.url.borrow_mut() = u.into() } let at = { let l = self.tabs.borrow(); match opener.and_then(|o| l.iter().position(|x| x.id == o.id)) { Some(i) => i + 1 + l[i + 1..].iter().take_while(|x| x.opened_by_page.get()).count(), None => l.len() } }; if opener.is_some() { t.opened_by_page.set(true) } self.add(t, at, front, url.is_some())
+        let t = Tab::new(self, self.private); if let Some(u) = url { *t.url.borrow_mut() = u.into() } let at = { let l = self.tabs.borrow(); match opener.and_then(|o| l.iter().position(|x| x.id == o.id)) { Some(i) => i + 1 + l[i + 1..].iter().take_while(|x| x.opened_by_page.get()).count(), None => l.len() } }; if let Some(o) = opener { t.opened_by_page.set(true); t.opener.set(o.id) } self.add(t, at, front, url.is_some())
     }
     pub fn open_at(self: &Rc<Self>, url: &str, at: usize) -> Rc<Tab> { let t = Tab::new(self, self.private); *t.url.borrow_mut() = url.into(); self.add(t, at, true, true) }
     pub fn open_saved(self: &Rc<Self>, s: &SavedTab, at: Option<usize>, front: bool) -> Rc<Tab> { let t = Tab::new(self, self.private); t.restore(s); let at = at.unwrap_or(usize::MAX); self.add(t, at, front, false) }
@@ -286,14 +293,14 @@ impl Window {
 
     fn toggle_orb(self: &Rc<Self>) { if self.private { return self.toast("Orb is off in private windows, because it sends page text to an AI company.") } if self.orb.borrow().is_some() { self.close_orb(); return self.focus_page() } let o = Orb::new(self); *self.orb.borrow_mut() = o.clone(); if let Some(o) = &o && super::surface::motion() { self.orb_in.set(90.0); let (me, start) = (self.me.clone(), Instant::now()); let s = o.surface(); *s.tick.borrow_mut() = Some(Rc::new(move || { let Some(w) = me.upgrade() else { return false }; let t = (start.elapsed().as_secs_f32() / 0.28).min(1.0); w.orb_in.set(90.0 * (1.0 - t).powi(4)); w.place_orb(); t < 1.0 })); s.next_frame() } self.layout(); if let Some(o) = o { o.focus() } }
     fn close_orb(&self) { let o = self.orb.borrow_mut().take(); if let Some(o) = o { o.shut(); self.layout() } }
-    pub fn ask_orb(self: &Rc<Self>, text: &str) { if self.orb.borrow().is_none() { self.toggle_orb() } let o = self.orb.borrow().clone(); if let Some(o) = o { o.send(format!("Explain this: {text}")) } }
+    pub fn ask_orb(self: &Rc<Self>, text: &str) { if self.orb.borrow().is_none() { self.toggle_orb() } let o = self.orb.borrow().clone(); if let Some(o) = o { o.send_about("Explain this:", text) } }
 
     // ---------- reacting to changes elsewhere ----------
 
     pub fn hear(self: &Rc<Self>, e: &Event) {
         let profile = || self.tabs.borrow().iter().find_map(|t| t.core()).and_then(|v| env::profile(&v).ok());
         match e {
-            Event::Theme => { self.colour_frame(true); if let Some(p) = profile() { env::apply_settings(&p, self.private) } if let Some(o) = &*self.orb.borrow() { o.redraw() } popup::redraw_all() } Event::Bookmarks => self.layout(), Event::Downloads => { self.redraw(); if let Some(p) = &*self.downloads_panel.borrow() { p.redraw() } } Event::EngineLost => self.engine_lost(),
+            Event::Theme => { self.colour_frame(true); if let Some(p) = profile() { env::apply_settings(&p, self.private) } if let Some(o) = &*self.orb.borrow() { o.redraw(); o.retint() } popup::redraw_all() } Event::Bookmarks => self.layout(), Event::Downloads => { self.redraw(); if let Some(p) = &*self.downloads_panel.borrow() { p.redraw() } } Event::EngineLost => self.engine_lost(), Event::Update => self.layout(),
             Event::Setting(k) => { if k == "zoom" || k == "pageZoom" { let l = self.tabs.borrow().clone(); for t in l { t.fit_zoom() } popup::redraw_all() } if ["tracking", "savePasswords", "autofill"].contains(&k.as_str()) && let Some(p) = profile() { env::apply_settings(&p, self.private) } if k.starts_with("shield") && !self.private && let Some(p) = profile() { exec::spawn(shield::sync(p)) } if k == "siteTint" { self.colour_frame(false) } if k.starts_with("ai") && let Some(o) = &*self.orb.borrow() { o.redraw() } if k != "window" { self.layout() } }
         }
     }

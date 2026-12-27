@@ -1,0 +1,63 @@
+@font-face { font-family: Figtree; font-weight: 400; font-display: swap; src: url(fonts/figtree-400.ttf) format("truetype") }
+@font-face { font-family: Figtree; font-weight: 600; font-display: swap; src: url(fonts/figtree-600.ttf) format("truetype") }
+:root { --black: #000; --surface: #0f0f10; --raised: #1a1a1b; --line: #2c2c2e; --text: #f2f2f2; --soft: #a9a9ac; --gold: #f2c75c; --on-gold: #1f1803; color-scheme: dark }
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; -webkit-text-size-adjust: 100% }
+body { margin: 0; background: var(--black); color: var(--text); font: 17px/1.6 Figtree, "Segoe UI", system-ui, sans-serif; overflow-x: hidden }
+h1, h2, h3, p, ul, dl, dd, figure { margin: 0 }
+h1, h2, h3 { font-weight: 600; text-wrap: balance; letter-spacing: -.02em }
+h1 { font-size: clamp(2.5rem, 6.6vw, 4.6rem); line-height: 1.04; letter-spacing: -.035em }
+h2 { font-size: clamp(1.75rem, 3.4vw, 2.5rem); line-height: 1.15 }
+h3 { font-size: 1.15rem }
+p { text-wrap: pretty }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: #77777b } a:hover { text-decoration-color: currentColor }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; border-radius: 4px }
+img { max-width: 100%; height: auto; display: block }
+.wrap { width: min(1120px, 100% - 48px); margin-inline: auto }
+.soft { color: var(--soft) }
+.skip { position: absolute; left: -999px } .skip:focus { left: 16px; top: 12px; background: var(--raised); padding: 8px 14px; z-index: 2 }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 22px }
+.brand { display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 1.1rem; text-decoration: none } .brand img { width: 32px; height: 32px }
+nav { display: flex; gap: 28px } nav a { text-decoration: none; color: var(--soft); padding-block: 8px } nav a:hover { color: var(--text) }
+
+.hero { padding-block: clamp(48px, 9vw, 104px) clamp(40px, 6vw, 72px) }
+.hero h1 { max-width: 13ch }
+.hero .lead { max-width: 46ch; margin-top: 22px; font-size: 1.2rem; color: var(--soft) }
+.get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 34px }
+.button { display: inline-block; padding: 15px 26px; border-radius: 12px; background: var(--gold); color: var(--on-gold); font-weight: 600; font-size: 1.08rem; text-decoration: none; transition: background .15s } .button:hover { background: #ffd876 }
+.get .soft { font-size: .95rem; line-height: 1.45 }
+
+/* the line from the logo: a star with one long arm. It carries the picture below it. */
+.line { position: relative; height: 1px; background: linear-gradient(90deg, var(--gold), rgb(242 199 92 / .12) 70%, transparent); margin-left: max(24px, (100vw - 1120px) / 2) }
+.line svg { position: absolute; left: -2px; top: -15px; width: 30px; height: 30px; fill: var(--gold) }
+.shot { border-radius: 12px; border: 1px solid var(--line); background: var(--surface) }
+.stage { padding-top: 44px } .stage .shot { width: 100% }
+
+section { padding-top: clamp(80px, 11vw, 136px) }
+.pair { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 5vw, 72px); align-items: center } .pair.flip { grid-template-columns: 7fr 5fr } .pair.flip .words { order: 2 }
+.words p { margin-top: 16px; color: var(--soft) } .words p + p { margin-top: 12px }
+.duo { display: grid; grid-template-columns: 1fr 1fr; gap: 40px clamp(28px, 5vw, 72px) } .duo p { margin-top: 12px; color: var(--soft) } .duo > div { border-top: 1px solid var(--line); padding-top: 26px }
+
+.bars { margin-top: 36px; display: grid; gap: 34px } .bars h3 { margin-bottom: 14px }
+.bar { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 14px; margin-top: 8px } .bar b { font-weight: 400; color: var(--soft) } .bar.us b { color: var(--text); font-weight: 600 }
+.bar svg { width: 100%; height: 30px; overflow: visible } .bar rect { fill: #4a4a4e } .bar.us rect { fill: var(--gold) } .bar i { font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap }
+.note { margin-top: 26px; color: var(--soft); font-size: .95rem; max-width: 72ch }
+
+.faq { display: grid; grid-template-columns: 4fr 8fr; gap: 32px clamp(28px, 5vw, 72px) }
+details { border-top: 1px solid var(--line) } details:last-of-type { border-bottom: 1px solid var(--line) }
+summary { cursor: pointer; list-style: none; padding: 19px 36px 19px 0; font-weight: 600; font-size: 1.08rem; position: relative } summary::-webkit-details-marker { display: none }
+summary::after { content: ""; position: absolute; right: 6px; top: 27px; width: 9px; height: 9px; border: solid var(--soft); border-width: 0 1.8px 1.8px 0; transform: rotate(45deg); transition: transform .18s } details[open] summary::after { transform: translateY(5px) rotate(225deg) }
+details p, details ul { color: var(--soft); padding-bottom: 18px; max-width: 66ch } details ul { padding-left: 20px } details ol { color: var(--soft); margin: 0; padding: 0 0 18px 20px } details a { color: var(--text) }
+code { font: .9em/1.5 "Cascadia Mono", Consolas, monospace; background: var(--raised); padding: 2px 6px; border-radius: 5px; overflow-wrap: anywhere }
+
+.last { text-align: left; padding-bottom: clamp(72px, 10vw, 120px) } .last .get { margin-top: 26px }
+footer { border-top: 1px solid var(--line); padding-block: 30px 44px; color: var(--soft); font-size: .95rem } footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 32px } footer nav { flex-wrap: wrap; gap: 6px 24px } footer nav a { padding-block: 4px }
+
+@media (max-width: 780px) {
+  body { font-size: 16.5px } .wrap { width: calc(100% - 40px) } .line { margin-left: 20px }
+  header nav a:not(.keep) { display: none }
+  .pair, .pair.flip, .duo, .faq { grid-template-columns: 1fr } .pair.flip .words { order: 0 }
+  .button { width: 100%; text-align: center } .bar { grid-template-columns: 1fr; gap: 2px }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } * { transition: none !important } }

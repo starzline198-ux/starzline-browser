@@ -43,7 +43,7 @@ pub struct Tab {
     pub url: RefCell<String>,
     pub title: RefCell<String>,
     pub icon: RefCell<Option<Rc<Picture>>>, icon_from: RefCell<String>,
-    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, zoomed: Cell<f64>, pub opened_by_page: Cell<bool>,
+    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, zoomed: Cell<f64>, pub opened_by_page: Cell<bool>, /** The tab this one was opened from. */ pub opener: Cell<u32>,
     pub state: Cell<State>,
     pub last_active: Cell<Instant>,
     /// Private working set of this tab's own processes, measured right before it was suspended. 0 if not measured.
@@ -51,14 +51,14 @@ pub struct Tab {
     pub downloads: Cell<i32>,
     /// Camera or microphone allowed on this page.
     devices: Cell<bool>,
-    pub bad_certificate: RefCell<Option<String>>,
     pub prompts: RefCell<Vec<Rc<Prompt>>>,
     controller: RefCell<Option<ICoreWebView2Controller>>,
     core: RefCell<Option<ICoreWebView2>>,
     creating: Cell<bool>, waiting: RefCell<Vec<exec::Give<()>>>, watching: Cell<bool>,
     // Back/forward entries from before a suspension. The engine can't load these into a new view, so we step through them ourselves.
     back: RefCell<Vec<NavEntry>>, forward: RefCell<Vec<NavEntry>>, live: RefCell<Vec<NavEntry>>, live_index: Cell<usize>, reset_after_commit: Cell<bool>,
-    revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, /** Whether the page asks for a name or password that Starzline has. */ pub signin: Cell<bool>, round: Cell<u32>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
+    revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, /** Whether the page asks for a name or password that Starzline has. */ pub signin: Cell<bool>, round: Cell<u32>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, /// One of our own pages is opening here.
+    pub arriving: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
     frames: RefCell<Vec<ICoreWebView2Frame>>,
 }
 
@@ -74,15 +74,19 @@ const FRAME_TYPING: &str = "[...document.querySelectorAll('textarea,input,[conte
 
 fn is_ours(url: &str) -> bool { url.get(..10).is_some_and(|s| s.eq_ignore_ascii_case("starzline:")) }
 
+thread_local! { static BAD: RefCell<std::collections::HashSet<String>> = RefCell::default(); }
+/// Whether this site showed a certificate that isn't valid since Starzline was opened. Going on anyway doesn't make it safe, so it's remembered.
+pub fn bad_certificate(host: &str) -> bool { BAD.with(|b| b.borrow().contains(host)) }
+
 impl Tab {
     pub fn new(win: &Rc<Window>, private: bool) -> Rc<Self> {
         thread_local! { static NEXT: Cell<u32> = const { Cell::new(1) }; }
         let id = NEXT.get(); NEXT.set(id + 1);
         Rc::new_cyclic(|me| Self {
-            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false),
-            state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), bad_certificate: Default::default(), prompts: Default::default(), controller: Default::default(), core: Default::default(),
+            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false), opener: Cell::new(0),
+            state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), prompts: Default::default(), controller: Default::default(), core: Default::default(),
             creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false), signin: Cell::new(false), round: Cell::new(0),
-            guessed: Default::default(), internal_ok: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
+            guessed: Default::default(), internal_ok: Cell::new(false), arriving: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
         })
     }
     fn rc(&self) -> Rc<Tab> { self.me.upgrade().expect("a tab in use is alive") }
@@ -159,7 +163,7 @@ impl Tab {
         on!(v4, add_DownloadStarting, DownloadStartingEventHandler, |t, a| if let Some(a) = a { t.on_download(a) });
         on!(v, add_PermissionRequested, PermissionRequestedEventHandler, |t, a| if let Some(a) = a { t.on_permission(a) });
         // the engine shows its own warning page; we only colour the address bar
-        on!(v14, add_ServerCertificateErrorDetected, ServerCertificateErrorDetectedEventHandler, |t, a| if let Some(a) = a { *t.bad_certificate.borrow_mut() = Some(host_of(&text(|p| a.RequestUri(p)))); t.soon(|t| t.notify()) });
+        on!(v14, add_ServerCertificateErrorDetected, ServerCertificateErrorDetectedEventHandler, |t, a| if let Some(a) = a { BAD.with(|b| b.borrow_mut().insert(host_of(&text(|p| a.RequestUri(p))))); t.soon(|t| t.notify()) });
         on!(v, add_ProcessFailed, ProcessFailedEventHandler, |t, a| if let Some(a) = a { t.on_failed(&a) });
         on!(v11, add_ContextMenuRequested, ContextMenuRequestedEventHandler, |t, a| if let Some(a) = a && let Err(e) = menu::customise(&t, &a) { log(format!("Page menu: {e}")) });
         on!(v4, add_FrameCreated, FrameCreatedEventHandler, |t, a| if let Some(f) = a.and_then(|a| a.Frame().ok()) { t.keep_frame(f) });
@@ -215,10 +219,10 @@ impl Tab {
         let uri = text(|p| unsafe { a.Uri(p) }); let ours = is_ours(&uri);
         // websites can't send you to browser pages; only the browser itself, or one of its own pages, can
         if ours && !self.internal_ok.get() && !self.source().starts_with("starzline://") { let _ = unsafe { a.SetCancel(true) }; return }
-        self.internal_ok.set(false);
+        self.internal_ok.set(false); self.arriving.set(ours);
         let set = self.core().map(|c| unsafe { c.Settings().and_then(|s| s.SetIsWebMessageEnabled(ours)) });
         if !ours && !matches!(set, Some(Ok(()))) { let _ = unsafe { a.SetCancel(true) }; return } // never load a site while the door to the program might be open
-        if !yes(|p| unsafe { a.IsRedirected(p) }) { self.devices.set(false); if Some(host_of(&uri)) != *self.bad_certificate.borrow() { *self.bad_certificate.borrow_mut() = None } }
+        if !yes(|p| unsafe { a.IsRedirected(p) }) { self.devices.set(false) }
         let go: Vec<_> = self.prompts.borrow().iter().filter(|p| !p.stays).cloned().collect(); for p in go { self.dismiss(&p) }
         self.loading.set(true); self.page_left(); self.notify();
     }
@@ -329,7 +333,7 @@ impl Tab {
         if self.cdp("Page.enable", json!({})).await.is_ok() && self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": WATCH, "worldName": WORLD})).await.is_ok() { self.watching.set(true) }
     }
     /// Notes the scroll position and whether there is unsent typing. False means "couldn't tell", which counts as busy.
-    async fn capture(self: &Rc<Self>) -> bool {
+    pub async fn capture(self: &Rc<Self>) -> bool {
         if self.state.get() == State::Frozen { return true } // captured on the way into freezing; the page can't have changed since
         let Ok(v) = self.eval("({y:scrollY,d:typeof __szDirty==='function'?__szDirty():null})".into(), 2000).await else { return false };
         let Some(mut typed) = v["d"].as_bool() else { return false }; // not being watched: can't tell
@@ -377,7 +381,7 @@ impl Tab {
     // ---------- things pages ask for ----------
 
     fn page_left(&self) { self.signin.set(false); self.round.set(self.round.get() + 1); if self.is_active() { self.soon(|_| crate::ui::panels::drop_offer()) } }
-    fn may_fill(&self) -> bool { let u = self.source(); !self.private && self.bad_certificate.borrow().as_ref() != Some(&host_of(&u)) && !passwords::users(&u).is_empty() }
+    fn may_fill(&self) -> bool { let u = self.source(); !self.private && !bad_certificate(&host_of(&u)) && !passwords::users(&u).is_empty() }
     /// Offers a saved sign-in when the page asks for one. Pages with nothing saved aren't looked at.
     fn watch_signin(&self) {
         let n = self.round.get() + 1; self.round.set(n); self.signin.set(false); if !self.may_fill() { return } let me = self.rc();
@@ -431,7 +435,7 @@ impl Tab {
         for o in l.into_iter().take(4) {
             if *self.icon_from.borrow() == o.url { return Some(Err(())) }
             let Some(mut b) = self.fetch_icon(&o.url).await else { continue };
-            if b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<') || b.starts_with(b"\xEF\xBB\xBF<") { let Some(p) = self.draw_svg(&b).await else { continue }; b = p }
+            let drawing = b.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'<') || b.starts_with(b"\xEF\xBB\xBF<"); if drawing || !favicons::is_png(&b) { let Some(p) = self.redraw_icon(&b, drawing).await else { continue }; b = p }
             let Some(w) = favicons::decode(&b, favicons::KEEP).map(|p| p.w) else { continue }; if best.as_ref().is_none_or(|x| w > x.0) { best = Some((w, b, o.url)) } if w >= 48 { break }
         }
         best.map(|b| Ok((b.1, b.2)))
@@ -444,19 +448,20 @@ impl Tab {
         while whole { let Ok(p) = self.cdp("IO.read", json!({"handle": s, "size": 65536})).await else { whole = false; break }; let d = p["data"].as_str().unwrap_or(""); if p["base64Encoded"] == true { out.extend(favicons::unbase64(d.as_bytes()).unwrap_or_default()) } else { out.extend_from_slice(d.as_bytes()) } if p["eof"] == true { break } whole = out.len() < MOST }
         let _ = self.cdp("IO.close", json!({"handle": s})).await; (whole && !out.is_empty()).then_some(out)
     }
-    /// Windows can't draw SVG icons, so the page's own engine does. As a picture it can't run scripts or load anything, and the page can't see it.
-    async fn draw_svg(self: &Rc<Self>, svg: &[u8]) -> Option<Vec<u8>> {
-        let js = format!(r#"new Promise(r => {{ const i = new Image; i.onload = () => {{ const c = document.createElement("canvas"), S = {0}, a = i.width || S, b = i.height || S, k = S / Math.max(a, b); c.width = c.height = S; c.getContext("2d").drawImage(i, (S - a * k) / 2, (S - b * k) / 2, a * k, b * k); r(c.toDataURL("image/png")) }}; i.onerror = () => r(""); i.src = "data:image/svg+xml;base64,{1}" }})"#, favicons::KEEP, favicons::base64(svg));
-        favicons::data_url(self.eval(js, 3000).await.ok()?.as_str()?)
+    /// Turns an icon of any kind into a PNG in the page's own locked-down process, so that a damaged or malicious file is never opened in this one. As a picture it can't run scripts or load anything, and the page can't see it.
+    async fn redraw_icon(self: &Rc<Self>, b: &[u8], drawing: bool) -> Option<Vec<u8>> {
+        let js = format!(r#"new Promise(r => {{ const i = new Image; i.onload = () => {{ const c = document.createElement("canvas"), M = {0}, a = i.width || M, b = i.height || M, S = {2} ? M : Math.min(M, Math.max(a, b)), k = S / Math.max(a, b); c.width = c.height = S; c.getContext("2d").drawImage(i, (S - a * k) / 2, (S - b * k) / 2, a * k, b * k); r(c.toDataURL("image/png")) }}; i.onerror = () => r(""); i.src = "data:{3};base64,{1}" }})"#, favicons::KEEP, favicons::base64(b), drawing, if drawing { "image/svg+xml" } else { "image/x-icon" });
+        favicons::data_url(self.eval(js, 3000).await.ok()?.as_str()?).filter(|b| favicons::is_png(b))
     }
 
     fn on_new_window(&self, a: ICoreWebView2NewWindowRequestedEventArgs) {
         let _ = unsafe { a.SetHandled(true) }; let url = text(|p| unsafe { a.Uri(p) }); if is_ours(&url) { return }
         let Some(w) = self.window() else { return }; let me = self.rc();
         if !yes(|p| unsafe { a.IsUserInitiated(p) }) && settings::cur().block_popups {
+            if !omnibox::is_web_url(&url) { return } // the engine stops sites from opening these themselves, so there's nothing to offer
             let from = host_of(&self.source()); let t = self.me.clone();
             let open = move || if let Some(t) = t.upgrade() && let Some(w) = t.window() { w.open_tab(Some(&url), true, Some(&t)); };
-            return self.ask(Prompt { icon: "app-window", text: format!("Blocked a pop-up from {from}"), stays: false, buttons: vec![("Open it", Rc::new(open), false)], dismissed: None })
+            return self.ask(Prompt { icon: "app-window", text: format!("Blocked a pop-up from {}", omnibox::short_host(&from)), stays: false, buttons: vec![("Open it", Rc::new(open), false)], dismissed: None })
         }
         let Ok(d) = (unsafe { a.GetDeferral() }) else { return }; let behind = crate::ui::input::open_in_background();
         spawn(async move {
@@ -467,9 +472,9 @@ impl Tab {
     }
 
     fn on_download(&self, a: ICoreWebView2DownloadStartingEventArgs) {
-        let _ = unsafe { a.SetHandled(true) }; let Ok(d) = (unsafe { a.GetDeferral() }) else { return }; let me = self.rc(); // we show our own panel
+        let _ = unsafe { a.SetHandled(true) }; let d = match unsafe { a.GetDeferral() } { Ok(d) => d, Err(e) => return log(format!("Download: {e}")) }; let me = self.rc(); // we show our own panel
         spawn(async move {
-            let folder = downloads::folder(); let mut path = downloads::free_path(&folder, &text(|p| unsafe { a.ResultFilePath(p) })); let mut ok = true;
+            let folder = downloads::folder(); let mut path = downloads::path_for(&folder, &text(|p| unsafe { a.ResultFilePath(p) })); let mut ok = true;
             if settings::cur().ask_download {
                 exec::sleep(1).await; // let the engine's callback return before opening a dialog
                 let owner = me.window().map(|w| w.hwnd()); match dialogs::save_file(owner, &path, &[("All files", "*.*")]) { Some(p) => path = p, None => { ok = false; let _ = unsafe { a.SetCancel(true) }; } }
@@ -478,7 +483,7 @@ impl Tab {
                 me.downloads.set(me.downloads.get() + 1); let t = me.clone(); let over = Cell::new(false);
                 let done = move || { if over.replace(true) { return } t.downloads.set(t.downloads.get() - 1); if let Some(w) = t.window() { w.download_finished(&t) } };
                 match downloads::track(&op, me.private, done) { Ok(_) => if let Some(w) = me.window() { w.download_started(&me) }, Err(e) => { me.downloads.set(me.downloads.get() - 1); log(format!("Download: {e}")) } }
-            }
+            } else if ok { log("Download: the engine didn't hand it over") }
             let _ = unsafe { d.Complete() };
         });
     }
@@ -499,7 +504,7 @@ impl Tab {
             unsafe { if yes.is_none() && let Some(a) = &a3 { let _ = a.SetSavesInProfile(false); } let _ = a.SetState(if yes == Some(true) { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY }); let _ = d.Complete(); }
         });
         let (y, n, x) = (answer.clone(), answer.clone(), answer);
-        self.ask(Prompt { icon, text: format!("{host} wants to {what}"), stays: false, buttons: vec![("Allow", Rc::new(move || y(Some(true))), true), ("Block", Rc::new(move || n(Some(false))), false)], dismissed: Some(Rc::new(move || x(None))) });
+        self.ask(Prompt { icon, text: format!("{} wants to {what}", omnibox::short_host(&host)), stays: false, buttons: vec![("Allow", Rc::new(move || y(Some(true))), true), ("Block", Rc::new(move || n(Some(false))), false)], dismissed: Some(Rc::new(move || x(None))) });
     }
 
     pub fn ask(&self, p: Prompt) { self.prompts.borrow_mut().push(Rc::new(p)); self.soon(|t| t.notify()) }

@@ -46,7 +46,7 @@ impl Address {
     pub fn draw(&self, ui: &mut Ui, w: &Rc<Window>, r: Rect) {
         self.at.set(r); let (Some(t), Some(e)) = (w.active(), self.edit()) else { return }; let on = e.focused(); let p = ui.p; let u = t.address(); let d = omnibox::display(&u); let web = omnibox::is_web_url(&u); let host = omnibox::host_of(&u);
         let near = ui.lit("address", !on); ui.pen.fill(r, 10.0, p.field.mix(p.text, 0.045 * near)); let k = ui.glide("ring", if on { 1.0 } else { 0.0 }, 130.0); if k > 0.0 { ui.pen.outline(r.inset(-1.0), 11.0, 2.0, p.accent.fade(k)) }
-        let warn = web && (u.starts_with("http:") || t.bad_certificate.borrow().as_ref() == Some(&host)) && !is_local(&u); let icon = if d.is_empty() { "search" } else if t.is_internal() { "mark" } else if warn { "triangle-alert" } else if web && u.starts_with("https:") { "lock" } else { "info" };
+        let warn = web && (u.starts_with("http:") || crate::engine::tab::bad_certificate(&host)) && !is_local(&u); let icon = if d.is_empty() { "search" } else if t.is_internal() { "mark" } else if warn { "triangle-alert" } else if web && u.starts_with("https:") { "lock" } else { "info" };
         let words = if warn { measure("Not secure", font(12.0)).0 + 8.0 } else { 0.0 }; let site = Rect::new(r.x + 4.0, r.y + (r.h - 26.0) / 2.0, 28.0 + words, 26.0); let c = if warn { p.danger } else if t.is_internal() && !d.is_empty() { p.accent_text } else { p.text2 }; let win = w.clone();
         ui.icon_button(site, "", 14.0, c, El { off: !web, help: if warn { "Not secure" } else if web { "Secure connection" } else { "" }.into(), ..act("site", "Site information", move || win.show_site_info()) });
         let ir = Rect::new(site.x, site.y, 28.0, 26.0); if icon == "mark" { ui.pen.solid(icon, ir, 14.0, c) } else { ui.pen.icon(icon, ir, 14.0, c) } if warn { ui.line("Not secure", Rect::new(site.x + 26.0, site.y, words, 26.0), font(12.0), c); }
@@ -54,7 +54,10 @@ impl Address {
         if on { if *e.hint.borrow() != hint { *e.hint.borrow_mut() = hint } e.put(mid, ui.scale, p.text, p.field, p.text2); e.show(true) }
         else {
             e.show(false); if d.is_empty() { ui.line(&hint, mid, font(13.5), p.text2); }
-            else { let cut = if web { d.find('/').unwrap_or(d.len()) } else { d.len() }; let used = ui.line(&d[..cut], mid, font(13.5), p.text); if cut < d.len() && used < mid.w - 12.0 { ui.line(&d[cut..], Rect::new(mid.x + used, mid.y, mid.w - used, mid.h), font(13.5), p.text2); } }
+            else { let cut = if web { d.find('/').unwrap_or(d.len()) } else { d.len() }; let mut site = d[..cut].to_string();
+                // too long to fit: the start goes, so "accounts.google.com.something.evil.com" can't pass for Google
+                if web && measure(&site, font(13.5)).0 > mid.w { let mut c = site.chars(); while c.next().is_some() && measure(&format!("…{}", c.as_str()), font(13.5)).0 > mid.w {} site = format!("…{}", c.as_str()) }
+                let used = ui.line(&site, mid, font(13.5), p.text); if cut < d.len() && used < mid.w - 12.0 { ui.line(&d[cut..], Rect::new(mid.x + used, mid.y, mid.w - used, mid.h), font(13.5), p.text2); } }
         }
         let win = w.clone(); let b = e.clone(); ui.add(El { id: "address".into(), rect: mid, role: Role::Edit, name: "Address and search bar".into(), auto: "Address", focusable: true, value: if on { String::new() } else { full_url(w) }, edit: Some(e), text_cursor: true, press: Some(Rc::new(move |_| if !b.focused() { win.address.focus_all() })), ..Default::default() });
         if key { let win = w.clone(); ui.icon_button(Rect::new(end + 2.0, r.y + (r.h - 26.0) / 2.0, 30.0, 26.0), "key-round", 15.0, p.accent_text, El { tip: "Fill in a saved sign-in".into(), ..act("signins", "Saved sign-ins", move || win.show_signins(true)) }) }

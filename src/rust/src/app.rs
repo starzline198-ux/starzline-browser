@@ -29,8 +29,10 @@ pub fn all_tabs() -> Vec<Rc<Tab>> { windows().iter().flat_map(|w| w.tabs.borrow(
 pub fn set_last(w: &Rc<Window>) { LAST.with(|l| *l.borrow_mut() = Rc::downgrade(w)) }
 
 pub fn main() -> i32 {
-    let (mut dir, mut private, mut urls) = (None, false, vec![]);
-    for a in std::env::args().skip(1) { if let Some(d) = a.strip_prefix("--data-dir=") { dir = Some(d.trim_matches('"').to_string()) } else if a == "--private" { private = true } else if !a.starts_with("--") { urls.push(a) } }
+    let (mut dir, mut private, mut urls, mut back) = (None, false, vec![], None);
+    let mut args = std::env::args().skip(1);
+    // whatever follows --url is one address, so a link can never be read as an option
+    while let Some(a) = args.next() { if a == "--url" { let u = args.by_ref().collect::<Vec<_>>().join(" "); if !u.is_empty() { urls.push(u) } } else if let Some(d) = a.strip_prefix("--data-dir=") { dir = Some(d.trim_matches('"').to_string()) } else if a == "--private" { private = true } else if a == "--updated" || a == "--update-failed" { back = Some(a == "--updated") } else if !a.starts_with("--") { urls.push(a) } }
     if let Err(e) = paths::init(dir.as_deref()) { unsafe { MessageBoxW(None, &HSTRING::from(format!("Starzline couldn't use its folder: {e}")), w!("Starzline"), MB_OK | MB_ICONERROR); } return 1 } let name = channel();
     unsafe {
         // one running copy per profile: links opened from other programs are handed to it
@@ -39,7 +41,7 @@ pub fn main() -> i32 {
     }
     let ui = unsafe { GetCurrentThreadId() }; std::panic::set_hook(Box::new(move |i| { log(format!("Unhandled: {i}")); if unsafe { GetCurrentThreadId() } == ui { let _ = std::panic::catch_unwind(|| session::save(false)); } }));
     mark("main"); exec::init(); settings::load(); bookmarks::load(); history::open(); downloads::load(); accounts::load(); session::load(); theme::init(); events::listen(|e| for w in windows() { w.hear(e) });
-    mark("files read"); open(private, &urls); mark("window made"); for w in windows() { let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(w.hwnd()) }; } mark("window painted"); listen(name); let _ = unsafe { RegisterApplicationRestart(w!("--restarted"), REGISTER_APPLICATION_RESTART_FLAGS(0)) }; run(); flush(); history::close(); 0
+    mark("files read"); open(private, &urls, back.is_some()); mark("window made"); for w in windows() { let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(w.hwnd()) }; } mark("window painted"); listen(name); let _ = unsafe { RegisterApplicationRestart(w!("--restarted"), REGISTER_APPLICATION_RESTART_FLAGS(0)) }; if let Some(worked) = back { crate::update::finished(worked) } crate::update::start(); run(); flush(); history::close(); crate::update::finish(); 0
 }
 fn channel() -> String { let s = format!("{}{}", paths::data().to_string_lossy().to_lowercase(), std::env::var("USERNAME").unwrap_or_default()); let mut h = [0u8; 20]; let _ = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, s.as_bytes(), &mut h) }; format!("Starzline-{}", h[..10].iter().map(|b| format!("{b:02X}")).collect::<String>()) }
 fn flush() { settings::flush(); bookmarks::flush(); downloads::flush(); accounts::flush() }
@@ -53,10 +55,10 @@ fn run() { unsafe {
 /// Shortcuts come before whatever control has the keyboard. Pages report theirs separately.
 fn key(h: HWND, k: u16) -> bool { if popup::key(k) { return true } let root = unsafe { GetAncestor(h, GA_ROOTOWNER) }; windows().iter().find(|w| w.hwnd() == root).is_some_and(|w| w.key(k)) }
 
-fn open(private: bool, urls: &[String]) {
+fn open(private: bool, urls: &[String], again: bool) {
     let url = |u: &String| resolve(u, false).url; if private { open_window(true, urls.first().map(url).as_deref()); return } let (done, startup) = { let s = settings::cur(); (s.welcome_done, s.startup.clone()) }; let prev = session::previous(); let had: Vec<_> = prev.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
     if !done { if let Some(w) = open_window(false, Some("starzline://welcome/")) { for u in urls { w.open_tab(Some(&url(u)), false, None); } } return }
-    if !had.is_empty() && startup == "restore" { for s in &had { restore(s) } if let Some(w) = windows().first() { for u in urls { w.open_tab(Some(&url(u)), true, None); } } return }
+    if !had.is_empty() && (again || startup == "restore") { for s in &had { restore(s) } if let Some(w) = windows().first() { for u in urls { w.open_tab(Some(&url(u)), true, None); } } return }
     let first = urls.first().map(url); let Some(w) = open_window(false, first.as_deref().or(if startup == "home" { None } else { Some("starzline://newtab/") })) else { return }; for u in urls.iter().skip(1) { w.open_tab(Some(&url(u)), false, None); }
     if !had.is_empty() && !prev.clean && let Some(t) = w.active() { t.ask(Prompt { icon: "history", text: "Starzline didn't close properly last time.".into(), stays: true, buttons: vec![("Restore tabs", Rc::new(move || for s in &had { restore(s) }), true)], dismissed: None }) }
 }
@@ -73,6 +75,13 @@ pub fn closing(w: &Rc<Window>) {
 pub fn closed(_w: &Rc<Window>) { if count() == 0 { unsafe { PostQuitMessage(0) } } else if QUITTING.get() { exec::post(quit) } else { session::changed() } }
 /// Closes every window. One that has a question to ask holds the rest up until it's answered.
 pub fn quit() { if !QUITTING.replace(true) { session::save(true); session::pause() } if let Some(w) = windows().last() { w.close() } }
+/// Before restarting for an update: asks if anything open would be lost by it. Not being able to tell counts as yes.
+pub async fn may_restart() -> bool {
+    let mut typed = 0; for t in all_tabs() { if t.awake() && crate::core::omnibox::is_web_url(&t.address()) && (!t.capture().await || t.unsent_typing()) { typed += 1 } } let private = windows().iter().filter(|w| w.private).count(); let running = downloads::all().iter().filter(|d| d.running()).count(); let mut lost = vec![];
+    if typed > 0 { lost.push(if typed == 1 { "What you've typed on one of your tabs may be lost.".to_string() } else { format!("What you've typed on {typed} tabs may be lost.") }) } if running > 0 { lost.push(if running == 1 { "A download will stop.".into() } else { format!("{running} downloads will stop.") }) } if private > 0 { lost.push("Your private windows will close and won't come back.".into()) }
+    if !lost.is_empty() { let Some(w) = LAST.with(|l| l.borrow().upgrade()).or_else(|| windows().pop()) else { return false }; if crate::ui::dialogs::ask(w.hwnd(), w.private, "Update now?", &lost.join(" "), &[("Later", false), ("Update now", true)]).await != Some("Update now") { return false } }
+    for w in windows() { w.let_go() } true
+}
 /// The person chose to keep a window open.
 pub fn stay_open() { if QUITTING.replace(false) { session::collect(collect); session::changed() } }
 /// Windows is shutting down or signing out.

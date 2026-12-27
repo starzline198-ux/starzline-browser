@@ -23,9 +23,11 @@ fn script_addresses_never_run() { let _p = Profile::new(); for t in ["javascript
 #[test]
 fn searches_are_encoded() { let _p = Profile::new(); let u = resolve("a&b=c #1 +2", false).url; assert!(u.ends_with("a%26b%3Dc+%231+%2B2"), "{u}") }
 #[test]
-fn short_addresses() { for (u, want) in [("https://www.example.com/", "example.com"), ("https://a.com:8080/x?y#z", "a.com:8080/x?y#z"), ("starzline://settings/#privacy", "starzline://settings"), ("starzline://newtab/", ""), ("about:blank", "")] { assert_eq!(omnibox::display(u), want) } }
+fn short_addresses() { for (u, want) in [("https://www.example.com/", "example.com"), ("https://a.com:8080/x?y#z", "a.com:8080/x?y#z"), ("starzline://settings/#privacy", "starzline://settings"), ("starzline://newtab/", ""), ("about:blank", "about:blank")] { assert_eq!(omnibox::display(u), want) } }
 #[test]
 fn suggestions_never_send_addresses_or_emails() { let _p = Profile::new(); assert!(!suggest::may_send("me@example.com")); assert!(!suggest::may_send("https://bank.example/x")); assert!(suggest::may_send("lamps")); }
+#[test]
+fn suggestions_come_from_the_chosen_search_engine_only() { let _p = Profile::new(); assert!(suggest::source().unwrap().contains("google.com")); settings::set("searchEngine", json!("duckduckgo")).unwrap(); assert!(suggest::source().unwrap().starts_with("https://duckduckgo.com/")); settings::set("searchEngine", json!("custom")).unwrap(); assert!(suggest::source().is_none() && !suggest::may_send("lamps")); }
 #[test]
 fn settings_refuse_nonsense() {
     let _p = Profile::new();
@@ -123,4 +125,20 @@ fn password_files_are_read_and_kept_to_their_own_sites() {
 #[test]
 fn settings_are_only_written_into_a_page_a_tab_is_opening() {
     use crate::engine::pages::told; let _p = Profile::new(); assert!(told("", true) && told("starzline://settings/", true) && told("about:blank", true)); assert!(!told("https://example.com/", true) && !told("", false) && !told("starzline://settings/", false));
+}
+#[test]
+fn a_long_site_name_keeps_the_end_that_says_whose_it_is() { assert_eq!(omnibox::short_host("example.com"), "example.com"); let s = omnibox::short_host("accounts.google.com.sign-in.long-enough-to-be-cut.evil.example"); assert!(s.starts_with('…') && s.ends_with(".evil.example") && !s.contains("google") && s.chars().count() == 42, "{s}") }
+#[test]
+fn only_png_icons_are_opened_here() { use crate::core::favicons::is_png; assert!(is_png(b"\x89PNG\r\n\x1a\nrest")); for b in [&b"GIF89a"[..], b"\0\0\x01\0", b"II*\0", b"\xff\xd8\xff", b"RIFF", b"\x89PNG", b""] { assert!(!is_png(b)) } }
+#[test]
+fn a_table_written_as_text_has_no_live_formulas() {
+    let made = |s: &str| String::from_utf8(crate::ai::files::from_text("t.csv", s).unwrap().bytes).unwrap().replace('\u{feff}', "");
+    assert_eq!(made("Name,Moons\r\n=1+1,-5\r\n\"=cmd|x\",\"a,\"\"b\"\"\"\n@x;+1"), "Name,Moons\r\n'=1+1,-5\r\n'=cmd|x,\"a,\"\"b\"\"\"\n'@x;+1");
+}
+#[test]
+fn an_extension_says_plainly_how_much_it_can_reach() {
+    use crate::engine::extensions::Found; let ask = |m: serde_json::Value| { let d = std::env::temp_dir().join(format!("sz-ext-{}", crate::core::new_id())); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("manifest.json"), m.to_string()).unwrap(); let r = Found::read(&d, "").unwrap().access(); let _ = std::fs::remove_dir_all(&d); r.join("; ") };
+    let m = |h: &str| serde_json::json!({"name": "x", "version": "1", "manifest_version": 3, "host_permissions": [h]});
+    for h in ["<all_urls>", "*://*/*", "https://*/*", "*://*.com/*"] { assert!(ask(m(h)).starts_with("Read and change everything on every website"), "{h}") } let one = ask(m("https://*.example.com/*")); assert!(one.contains("what's on example.com") && !one.contains("every"), "{one}");
+    let mut later = m("https://example.com/*"); later["optional_host_permissions"] = serde_json::json!(["<all_urls>"]); assert!(ask(later).contains("Ask for more than this later"));
 }

@@ -1,20 +1,41 @@
-# Third-party parts of Starzline Browser
+# Third-party parts of Starzline
+
+Starzline Browser and Starzline Files are free software under the GNU General Public License, version 3 (see LICENSE). They are built with the parts below, which keep their own licences. All of these licences allow this use.
+
+## In the programs
 
 | Part | Used for | Licence |
 |---|---|---|
-| Microsoft WebView2 SDK | Connecting to the web engine (Chromium) | BSD-style licence, Copyright (C) Microsoft Corporation |
-| Rust standard library, serde, serde_json, itoa, zmij, indexmap, hashbrown, url and its parts (idna, percent-encoding, form_urlencoded, utf8_iter, smallvec, stable_deref_trait) | Reading and writing settings, web addresses | MIT or Apache-2.0, used under MIT. Copyright the Rust Project contributors, David Tolnay and Erick Tryzelaar, the rust-url developers and the authors of each |
+| Microsoft WebView2 SDK (`WebView2Loader.dll`) | Connecting to the web engine (Chromium) | BSD-style licence, Copyright (C) Microsoft Corporation |
+| Rust standard library | Everything | MIT or Apache-2.0, used under MIT. Copyright (c) The Rust Project contributors |
+| serde, serde_core, serde_json, itoa, thiserror | Reading and writing settings | MIT or Apache-2.0, used under MIT. Copyright (c) David Tolnay and Erick Tryzelaar |
+| zmij | Writing numbers | MIT, Copyright (c) David Tolnay |
+| indexmap, equivalent, hashbrown | Tables | MIT or Apache-2.0, used under MIT. Copyright (c) the indexmap authors; Copyright (c) 2016 Amanieu d'Antras |
+| url, form_urlencoded, percent-encoding, idna, idna_adapter | Web addresses | MIT or Apache-2.0, used under MIT. Copyright (c) 2013-2025 The rust-url developers |
+| smallvec, stable_deref_trait, utf8_iter, utf_types | Web addresses | MIT or Apache-2.0, used under MIT. Copyright (c) The Servo Project Developers, Robert Grosse, Mozilla Foundation and Henri Sivonen |
 | windows, windows-core and the other windows crates | Talking to Windows | MIT or Apache-2.0, used under MIT. Copyright (c) Microsoft Corporation |
-| webview2-com, webview2-com-sys | Talking to the web engine | MIT, Copyright the webview2-rs authors (github.com/wravery/webview2-rs) |
+| webview2-com, webview2-com-sys | Talking to the web engine | MIT, Copyright (c) the webview2-rs authors (github.com/wravery/webview2-rs) |
 | memchr | Searching text | Unlicense or MIT, used under MIT. Copyright (c) 2015 Andrew Gallant |
 | foldhash | Tables | Zlib, Copyright (c) 2024 Orson Peters |
-| ICU4X parts (icu_*, zerovec, yoke, tinystr and others) | International web addresses | Unicode-3.0, Copyright (c) 2020-2024 Unicode, Inc. |
-| EasyList and EasyPrivacy (easylist.to) | Shield's blocking rules (`shield/rules.json` is converted from them) | GPL-3.0-or-later or CC BY-SA 3.0-or-later; used here under CC BY-SA. Copyright The EasyList authors |
-| Lucide | Icons | ISC, Copyright (c) Lucide Contributors; parts MIT, Copyright (c) 2013-2022 Cole Bemis |
+| ICU4X parts (icu_\*, litemap, potential_utf, tinystr, writeable, yoke, zerofrom, zerotrie, zerovec) | International web addresses | Unicode-3.0, Copyright (c) 2020-2024 Unicode, Inc. |
+| GCC and MinGW-w64 start-up code | Starting the programs | GPL-3.0 with the GCC Runtime Library Exception; MinGW-w64 runtime licence (public domain and permissive parts) |
+| EasyList and EasyPrivacy (easylist.to) | Shield's blocking rules (`shield/rules.json` is converted from them) | GPL-3.0-or-later or CC BY-SA 3.0-or-later. Copyright The EasyList authors |
+| Lucide | Icons | ISC, Copyright (c) 2026 Lucide Icons and Contributors; parts MIT, Copyright (c) 2013-present Cole Bemis |
+| Figtree | The typeface, in the programs and on the website | SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors |
 | d3-celestial | Star positions on the new tab page | BSD-3-Clause, Copyright (c) 2015 Olaf Frohn |
 | IANA root zone list | Telling addresses from searches | Public list |
 
-`shield/rules.json` is a modified version of EasyList and EasyPrivacy and stays under CC BY-SA 3.0:
+The wallpapers and logos were made for Starzline and are under the same licence as the programs.
+
+Setup is made with Inno Setup, Copyright (C) 1997-2026 Jordan Russell, Portions Copyright (C) 2000-2026 Martijn Laan (jrsoftware.org).
+
+Setup doesn't contain the Microsoft WebView2 Runtime. Windows 11 has it already. If a PC doesn't, setup downloads it from Microsoft, under Microsoft's own terms.
+
+## Only used while building
+displaydoc, proc-macro2, quote, syn, synstructure, unicode-ident, webview2-com-macros and the derive parts of the libraries above (MIT, Apache-2.0 or Unicode-3.0), TypeScript and Playwright (Apache-2.0).
+
+## Shield's rules
+`shield/rules.json` is a modified version of EasyList and EasyPrivacy, converted by `tools/gen-shield.mjs`. It keeps their licence, so you can use it under GPL-3.0-or-later or CC BY-SA 3.0:
 https://creativecommons.org/licenses/by-sa/3.0/
 
 ## MIT licence (the Rust libraries above; Feather icons within Lucide)

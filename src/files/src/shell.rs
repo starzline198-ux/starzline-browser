@@ -14,13 +14,18 @@ fn run(h: HWND, what: &str, args: Option<&str>, dir: Option<&Path>) -> bool {
     let r = unsafe { ShellExecuteW(Some(h), PCWSTR::null(), &HSTRING::from(what), p(&args), p(&dir), SW_SHOWNORMAL) }.0 as isize; if r <= 32 && r != 5 { log(format!("Windows couldn't open something (code {r})")) } r > 32 || r == 5 // 5 is the person saying no to Windows' question
 }
 /// Opens a file with whatever program it belongs to. Programs run through here too, so Windows can warn first.
-pub fn open(h: HWND, p: &Path) -> bool { if ops::testing() { return run(h, &p.to_string_lossy(), None, None) } run(h, &p.to_string_lossy(), None, p.parent()) }
+/// A name with no ending could be completed to that of a program beside it, so for those Windows asks which program to use.
+pub fn open(h: HWND, p: &Path) -> bool { if p.extension().is_none() && p.is_file() { open_with(h, p); return true } if ops::testing() { return run(h, &p.to_string_lossy(), None, None) } run(h, &p.to_string_lossy(), None, p.parent()) }
 /// Shows a place in File Explorer. Its "open in new window" action always means File Explorer, so this works even when folders normally open here; starting explorer.exe would come straight back.
 pub fn explorer(what: &str) -> bool {
     if ops::testing() { log(format!("explorer {what}")); return true } let f = HSTRING::from(what); let mut i = SHELLEXECUTEINFOW { cbSize: size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI, lpVerb: w!("opennewwindow"), lpFile: PCWSTR(f.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
     unsafe { let _ = AllowSetForegroundWindow(ASFW_ANY); ShellExecuteExW(&mut i) }.inspect_err(|e| log(format!("File Explorer: {e}"))).is_ok()
 }
-pub fn terminal(h: HWND, p: &Path) { if !run(h, "wt.exe", Some("-d ."), Some(p)) { run(h, "powershell.exe", None, Some(p)); } }
+/// Both by their full address: by name alone, one planted in the folder being looked at could start instead.
+pub fn terminal(h: HWND, p: &Path) {
+    let from = |v: &str, rest: &str| std::env::var(v).ok().map(|d| Path::new(&d).join(rest)).filter(|p| p.symlink_metadata().is_ok()); let wt = from("LOCALAPPDATA", r"Microsoft\WindowsApps\wt.exe"); if let Some(e) = wt && run(h, &e.to_string_lossy(), Some("-d ."), Some(p)) { return }
+    if let Some(e) = from("SystemRoot", r"System32\WindowsPowerShell\v1.0\powershell.exe") { run(h, &e.to_string_lossy(), None, Some(p)); }
+}
 pub fn open_with(h: HWND, p: &Path) { if ops::testing() { return log(format!("open with {}", p.display())) } let f = HSTRING::from(p.as_os_str()); let _ = unsafe { SHOpenWithDialog(Some(h), &OPENASINFO { pcszFile: PCWSTR(f.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC }) }; }
 pub fn properties(h: HWND, l: &[PathBuf]) { if ops::testing() { return log(format!("properties {l:?}")) } unsafe { if let [p] = l { let _ = SHObjectProperties(Some(h), SHOP_FILEPATH, &HSTRING::from(p.as_os_str()), PCWSTR::null()); } else if let Ok(d) = clip::data(l) { let _ = SHMultiFileProperties(&d, 0); } } }
 /// Where a shortcut leads, if it leads to a folder. Never searches for a lost one or asks anything.

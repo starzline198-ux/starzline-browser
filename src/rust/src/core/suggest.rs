@@ -17,11 +17,15 @@ pub fn local(text: &str, tabs: &[(u32, String, String)]) -> Vec<Suggestion> {
 }
 
 /// Only plain words are sent, never something that looks like an address or could be a secret link.
-pub fn may_send(text: &str) -> bool { settings::cur().suggestions && text.chars().count() < 120 && !text.contains("://") && !text.contains('@') && omnibox::resolve(text, false).search }
+pub fn may_send(text: &str) -> bool { settings::cur().suggestions && source().is_some() && text.chars().count() < 120 && !text.contains("://") && !text.contains('@') && omnibox::resolve(text, false).search }
 
-/// Google's suggestions. Sends what's typed to Google, so it is off in private windows and can be turned off.
+/// Where suggestions come from: the search engine that was chosen, never another one. Bing and a search address someone put in themselves have none.
+pub fn source() -> Option<&'static str> {
+    Some(match settings::cur().search_engine.as_str() { "google" => "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=", "duckduckgo" => "https://duckduckgo.com/ac/?type=list&q=", "brave" => "https://search.brave.com/api/suggest?q=", "ecosia" => "https://ac.ecosia.org/autocomplete?type=list&q=", _ => return None })
+}
+/// The search engine's suggestions. Sends it what's typed, so this is off in private windows and can be turned off.
 pub async fn online(text: String) -> Vec<String> {
-    let url = format!("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={}", settings::encode(&text));
+    let Some(at) = source() else { return vec![] }; let url = format!("{at}{}", settings::encode(&text));
     let Some(Ok(r)) = crate::exec::background(move || crate::http::get(&url, 3000)).await else { return vec![] };
     let j: serde_json::Value = serde_json::from_slice(&r).unwrap_or_default();
     j[1].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|s| !s.trim().is_empty()).take(6).map(String::from).collect()

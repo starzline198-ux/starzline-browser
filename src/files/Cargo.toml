@@ -2,6 +2,7 @@
 name = "starzline-files"
 version = "1.0.0"
 edition = "2024"
+license = "GPL-3.0-only"
 description = "Starzline Files, a file explorer that shares its look and drawing code with Starzline Browser"
 
 [[bin]]

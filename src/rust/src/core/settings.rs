@@ -38,6 +38,8 @@ pub struct SettingsData {
     pub keys: Map<String, Value>,
     // Orb
     pub ai_provider: String, pub ai_base_url: String, pub ai_model: String, pub ai_button: bool,
+    /// Look for a new version of Starzline once a day.
+    pub update_check: bool,
     // state
     pub welcome_done: bool,
     /// left, top, width, height, maximized
@@ -56,7 +58,7 @@ impl Default for SettingsData {
             suspend_enabled: true, suspend_minutes: 5, freeze_enabled: true, memory_mode: s("balanced"), suspend_pinned: false, never_suspend: vec![],
             tracking: s("balanced"), save_passwords: true, autofill: true, block_popups: true, shield: true, shield_off: vec![],
             download_path: s(""), ask_download: false, keys: Map::new(),
-            ai_provider: s("openrouter"), ai_base_url: s(""), ai_model: s(""), ai_button: true, welcome_done: false, window: None,
+            ai_provider: s("openrouter"), ai_base_url: s(""), ai_model: s(""), ai_button: true, update_check: true, welcome_done: false, window: None,
         }
     }
 }

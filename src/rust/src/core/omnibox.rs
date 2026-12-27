@@ -63,9 +63,11 @@ fn looks_like_host(t: &str) -> Option<bool> {
     (tlds().contains(tld) || !tld.is_ascii()).then_some(false)
 }
 
+/// A site's name for a question. A long one loses its start, never its end, because the end says whose site it is.
+pub fn short_host(h: &str) -> String { let n = h.chars().count(); if n <= 42 { h.into() } else { format!("…{}", h.chars().skip(n - 41).collect::<String>()) } }
 /// The short form shown while the address bar isn't being edited.
 pub fn display(url: &str) -> String {
-    if url.is_empty() || url == "about:blank" || url.starts_with("starzline://newtab") || url.starts_with("starzline://private") { return String::new() }
+    if url.is_empty() || url.starts_with("starzline://newtab") || url.starts_with("starzline://private") { return String::new() }
     let Ok(u) = Url::parse(url) else { return url.into() };
     match u.scheme() {
         "starzline" => format!("starzline://{}", u.host_str().unwrap_or("")),

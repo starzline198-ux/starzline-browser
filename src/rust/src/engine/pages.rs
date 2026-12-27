@@ -18,10 +18,13 @@ const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsa
 
 /// The answer to one request: its content and kind, or None for "not found".
 type Answer = Option<(Cow<'static, [u8]>, &'static str)>;
-fn find(url: &str, source: &str, opening: bool, private: bool) -> Answer {
+///
+/// `arriving` means one of our pages is on its way into this tab. It can ask for its styles a moment before the engine says it's there, while `source` is still the page before it.
+fn find(url: &str, source: &str, opening: bool, arriving: bool, private: bool) -> Answer {
     let u = Url::parse(url).ok()?; let path = u.path(); let front = path.is_empty() || path == "/";
     // files are only handed to our own pages, so a site can't ask for icons to learn where you've been
-    if !front && !source.starts_with("starzline://") { return None }
+    let packed = FILES.iter().any(|f| f.0 == path); // the same for everyone, so they give nothing away
+    if !front && !source.starts_with("starzline://") && !(arriving && packed) { return None }
     let mut page = u.host_str()?; if !PAGES.iter().any(|p| p.0 == page) { return None } if page == "newtab" && private { page = "private" }
     if front { let title = PAGES.iter().find(|p| p.0 == page)?.1; return Some((html(page, title, private, opening && (source.is_empty() || source == "about:blank" || source.starts_with("starzline://"))).into_bytes().into(), "text/html; charset=utf-8")) }
     match path {
@@ -33,7 +36,7 @@ fn find(url: &str, source: &str, opening: bool, private: bool) -> Answer {
 pub fn serve(t: &Rc<Tab>, a: &ICoreWebView2WebResourceRequestedEventArgs) {
     let Some(e) = env::current() else { return }; let url = unsafe { a.Request() }.map(|r| text(|p| unsafe { r.Uri(p) })).unwrap_or_default(); let from = t.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default();
     let mut what = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default(); let opening = unsafe { a.ResourceContext(&mut what) }.is_ok() && what == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
-    let (code, word, body, kind) = match find(&url, &from, opening, t.private) { Some((b, k)) => (200, "OK", b, k), None => (404, "Not found", Cow::Borrowed(&b"There's no Starzline page with that name."[..]), "text/plain; charset=utf-8") };
+    let (code, word, body, kind) = match find(&url, &from, opening, t.arriving.get(), t.private) { Some((b, k)) => (200, "OK", b, k), None => (404, "Not found", Cow::Borrowed(&b"There's no Starzline page with that name."[..]), "text/plain; charset=utf-8") };
     let head = format!("Content-Type: {kind}\r\nContent-Security-Policy: {CSP}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store"); let s = unsafe { SHCreateMemStream(Some(&body)) };
     match unsafe { e.CreateWebResourceResponse(s.as_ref(), code, &HSTRING::from(word), &HSTRING::from(head)) } { Ok(r) => { let _ = unsafe { a.SetResponse(&r) }; } Err(e) => paths::log(format!("Internal page: {e}")) }
 }
@@ -50,12 +53,13 @@ pub fn has_wall(id: &str) -> bool { let start = format!("/walls/{id}."); !id.is_
 
 /// Whether the new tab page, asked for from there, comes with the settings inside.
 #[cfg(test)]
-pub fn told(from: &str, opening: bool) -> bool { String::from_utf8_lossy(&find("starzline://newtab/", from, opening, false).unwrap().0).contains("id=\"init\"") }
+pub fn told(from: &str, opening: bool) -> bool { String::from_utf8_lossy(&find("starzline://newtab/", from, opening, false, false).unwrap().0).contains("id=\"init\"") }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test] fn only_our_pages_get_our_files() {
-        assert!(find("starzline://settings/ui.css", "https://example.com/", false, false).is_none()); assert!(find("starzline://settings/ui.css", "starzline://settings/", false, false).is_some()); assert!(find("starzline://nothing/", "", true, false).is_none());
+        let ask = |url, source, arriving| find(url, source, false, arriving, false).is_some(); assert!(!ask("starzline://settings/ui.css", "https://example.com/", false)); assert!(ask("starzline://settings/ui.css", "starzline://settings/", false)); assert!(find("starzline://nothing/", "", true, false, false).is_none());
+        assert!(ask("starzline://newtab/ui.css", "about:blank", true)); assert!(ask("starzline://newtab/ui.js", "https://example.com/", true)); for private in ["starzline://newtab/favicon?u=https://example.com/", "starzline://newtab/background"] { assert!(!ask(private, "https://example.com/", true), "{private}") }
         assert!(FILES.iter().any(|f| f.0 == "/logo.png")); for p in PAGES { let s = if p.0 == "private" { "newtab" } else { p.0 }; assert!(FILES.iter().any(|f| f.0 == format!("/{s}.js")), "{s}") }
     }
 }

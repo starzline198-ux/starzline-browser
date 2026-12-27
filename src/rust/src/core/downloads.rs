@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{BytesReceivedChangedEventHandler, StateChangedEventHandler};
 
@@ -18,6 +18,8 @@ pub struct Item {
     pub total: i64, pub received: i64, pub time: i64,
     /// active | paused | done | failed | cancelled
     pub state: String,
+    /// Every byte came, but Microsoft's check hadn't cleared it, and opening it would run something. That asks first.
+    #[serde(default)] pub unsure: bool,
     #[serde(skip)] pub speed: f64,
     #[serde(skip)] pub can_resume: bool,
     #[serde(skip)] pub private: bool,
@@ -28,11 +30,15 @@ pub struct Item {
     #[serde(skip)] pub over: Option<Rc<dyn Fn()>>, #[serde(skip)] pub watched: bool,
 }
 impl Default for Item {
-    fn default() -> Self { Self { id: new_id(), url: String::new(), path: String::new(), error: None, total: 0, received: 0, time: now(), state: "active".into(), speed: 0.0, can_resume: false, private: false, op: None, mark: None, taken: false, over: None, watched: false } }
+    fn default() -> Self { Self { id: new_id(), url: String::new(), path: String::new(), error: None, total: 0, received: 0, time: now(), state: "active".into(), unsure: false, speed: 0.0, can_resume: false, private: false, op: None, mark: None, taken: false, over: None, watched: false } }
 }
 impl Item {
     pub fn name(&self) -> String { Path::new(&self.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
+    /// Whether opening it runs something. These get a little longer for Microsoft's answer to arrive.
+    pub fn program(&self) -> bool { Path::new(&self.path).extension().is_some_and(|e| ["exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "reg", "jar", "cpl", "dll", "iso", "img", "vhd", "vhdx", "chm", "url", "msp", "msc", "scf", "inf", "gadget", "application", "appref-ms", "library-ms", "search-ms", "settingcontent-ms", "xll", "docm", "xlsm", "xlsb", "xlam", "pptm", "diagcab", "rdp", "py", "pyw"].iter().any(|x| e.eq_ignore_ascii_case(x))) }
     pub fn running(&self) -> bool { self.state == "active" || self.state == "paused" }
+    /// The engine sometimes says 0 again once it has everything, so a count never drops back to nothing.
+    fn arrived(&mut self, bytes: i64) { if bytes > 0 || self.received == 0 { self.received = bytes } }
     /// Every byte is here, but the engine is still checking the file.
     pub fn checking(&self) -> bool { self.state == "active" && self.total > 0 && self.received >= self.total }
 }
@@ -64,6 +70,11 @@ pub fn folder() -> PathBuf {
     if !p.as_os_str().is_empty() && p.is_dir() { p } else { paths::home().join("Downloads") }
 }
 /// A path in the folder that isn't taken. Only the last part of the name is used, so it can't point anywhere else.
+/// Where to save a file the engine wants to put at `theirs`. The engine has already picked a free name, and may have put an empty file there to hold it, which isn't a reason to pick another.
+pub fn path_for(folder: &Path, theirs: &str) -> PathBuf {
+    let p = Path::new(theirs); let held = |m: std::fs::Metadata| m.is_file() && m.len() == 0 && m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(10));
+    if p.parent() == Some(folder) && std::fs::symlink_metadata(p).map_or(true, held) { p.into() } else { free_path(folder, theirs) }
+}
 pub fn free_path(folder: &Path, name: &str) -> PathBuf {
     let name = name.rsplit(['/', '\\', ':']).next().filter(|n| !n.is_empty() && !n.chars().all(|c| c == '.')).unwrap_or("download");
     let (stem, ext) = match name.rfind('.') { Some(i) if i > 0 => name.split_at(i), _ => (name, "") };
@@ -81,7 +92,8 @@ pub fn track(op: &ICoreWebView2DownloadOperation, private: bool, finished: impl 
     let progress = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
         let Some(op) = op else { return Ok(()) };
         let show = change(&id, |d| {
-            d.received = get(|p| unsafe { op.BytesReceived(p) }); let t = get(|p| unsafe { op.TotalBytesToReceive(p) }); if t > 0 { d.total = t } if d.checking() { d.speed = 0.0; return true }
+            if d.taken { return false } // the engine is letting go of it, and would count back to nothing
+            d.arrived(get(|p| unsafe { op.BytesReceived(p) })); let t = get(|p| unsafe { op.TotalBytesToReceive(p) }); if t > 0 { d.total = t } if d.checking() { d.speed = 0.0; return true }
             let (bytes, at) = d.mark.unwrap_or((0, Instant::now())); let secs = at.elapsed().as_secs_f64();
             if secs < 0.5 { return false } // enough for a smooth number, without redrawing on every packet
             let v = (d.received - bytes) as f64 / secs; d.speed = if d.speed == 0.0 { v } else { d.speed * 0.6 + v * 0.4 }; d.mark = Some((d.received, Instant::now())); true
@@ -120,8 +132,8 @@ fn watch(id: String) {
             crate::exec::sleep(500).await; let Some(d) = find(&id) else { return }; let Some(op) = d.op.filter(|_| d.state == "active" || d.state == "paused") else { change(&id, |d| d.watched = false); return };
             if d.state == "active" && get(|p| unsafe { op.State(p) }) != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS { settle(&id, &op); continue }
             let (got, total) = (get(|p| unsafe { op.BytesReceived(p) }), get(|p| unsafe { op.TotalBytesToReceive(p) }));
-            let moved = change(&id, |d| { let m = d.received != got; d.received = got; if total > 0 { d.total = total } if d.checking() { d.speed = 0.0; whole += 1 } else { whole = 0 } m }); if moved == Some(true) { fire(Event::Downloads) }
-            if whole >= 3 && let Err(e) = take(&id, &op).await { paths::log(format!("Finishing a download: {e}")); whole = -20 }
+            let moved = change(&id, |d| { let m = d.received != got; d.arrived(got); if total > 0 { d.total = total } if d.checking() { d.speed = 0.0; whole += 1 } else { whole = 0 } m }); if moved == Some(true) { fire(Event::Downloads) }
+            if whole >= if find(&id).is_some_and(|d| d.program()) { 6 } else { 3 } && let Err(e) = take(&id, &op).await { paths::log(format!("Finishing a download: {e}")); whole = -20 }
         }
     })
 }
@@ -135,7 +147,7 @@ async fn take(id: &str, op: &ICoreWebView2DownloadOperation) -> Res<()> {
     let mark = if d.private || !d.url.starts_with("http") { "[ZoneTransfer]\r\nZoneId=3\r\n".into() } else { format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={}\r\n", d.url) }; let mut zone = kept.clone().into_os_string(); zone.push(":Zone.Identifier"); if let Err(e) = std::fs::write(zone, mark) { paths::log(format!("Marking a download: {e}")) }
     let _ = unsafe { op.Cancel() }; for _ in 0..40 { if !from.exists() { break } crate::exec::sleep(50).await }
     let to = if from.exists() { free_path(from.parent().unwrap_or(Path::new(".")), &d.name()) } else { from }; let moved = std::fs::rename(&kept, &to); let path = if moved.is_ok() { to } else { kept };
-    let over = change(id, |d| { d.path = path.to_string_lossy().into_owned(); d.state = "done".into(); d.received = d.total; d.speed = 0.0; d.op = None; d.watched = false; d.over.clone() }).flatten(); if let Some(f) = over { f() } touch(d.private); Ok(())
+    let over = change(id, |d| { d.path = path.to_string_lossy().into_owned(); d.state = "done".into(); d.unsure = d.program(); d.received = d.total; d.speed = 0.0; d.op = None; d.watched = false; d.over.clone() }).flatten(); if let Some(f) = over { f() } touch(d.private); Ok(())
 }
 
 fn explain(r: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> &'static str {
@@ -162,7 +174,7 @@ pub fn act(id: &str, action: &str) {
         "pause" => { if let Some(o) = op { let _ = unsafe { o.Pause() }; } change(id, |d| d.state = "paused".into()); }
         "resume" => { if let Some(o) = op { let _ = unsafe { o.Resume() }; } change(id, |d| { d.state = "active".into(); d.mark = Some((d.received, Instant::now())) }); watch(id.into()); }
         "cancel" => { if let Some(o) = op { let _ = unsafe { o.Cancel() }; } change(id, |d| d.state = "cancelled".into()); }
-        "open" => if Path::new(&d.path).exists() { shell::open_file(&d.path) } else { change(id, |d| d.error = Some("This file was moved or deleted".into())); },
+        "open" => if Path::new(&d.path).exists() { if d.unsure { let (path, name) = (d.path.clone(), d.name()); crate::exec::post(move || if shell::sure(&format!("Microsoft's safety check didn't clear “{name}”. That happens with files few people download, and with harmful ones.\n\nOpen it only if you trust where it came from. Open it now?")) { shell::open_file(&path) }) } else { shell::open_file(&d.path) } } else { change(id, |d| d.error = Some("This file was moved or deleted".into())); },
         "folder" => shell::show_in_folder(&d.path),
         "remove" if !d.running() => { SESSION.with(|s| s.borrow_mut().retain(|x| x.id != id)); file().edit().retain(|x| x.id != id) }
         _ => {}

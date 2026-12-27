@@ -12,5 +12,6 @@ mod memory;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod update;
 
 fn main() { std::process::exit(app::main()) }

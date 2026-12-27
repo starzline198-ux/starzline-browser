@@ -21,7 +21,7 @@ export interface Shortcut { id: string; title: string; url: string }
 export interface Settings {
   theme: string; accent: string; density: string; tabStyle: string; siteTint: boolean; pageZoom: number; bookmarkBar: string; showHome: boolean; background: string; backgroundDim: number; showClock: boolean; showRecent: boolean; showBookmarks: boolean; shortcuts: Shortcut[];
   startup: string; homepage: string; searchEngine: string; customSearchUrl: string; suggestions: boolean; suspendEnabled: boolean; suspendMinutes: number; freezeEnabled: boolean; memoryMode: string; suspendPinned: boolean; neverSuspend: string[];
-  tracking: string; savePasswords: boolean; autofill: boolean; blockPopups: boolean; shield: boolean; shieldOff: string[]; downloadPath: string; askDownload: boolean; aiProvider: string; aiBaseUrl: string; aiModel: string; aiButton: boolean;
+  tracking: string; savePasswords: boolean; autofill: boolean; blockPopups: boolean; shield: boolean; shieldOff: string[]; downloadPath: string; askDownload: boolean; aiProvider: string; aiBaseUrl: string; aiModel: string; aiButton: boolean; updateCheck: boolean;
 }
 export interface Init { settings: Settings; engine: string; version: string; runtime: string; isPrivate: boolean }
 

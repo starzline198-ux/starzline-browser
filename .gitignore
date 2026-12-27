@@ -7,3 +7,16 @@ out/
 *.user
 bench/results/tmp/
 target/
+.claude/
+.vscode/
+.idea/
+*.exe
+*.msi
+*.pdb
+*.log
+.env
+.env.*
+*.pfx
+*.pem
+# drafts and notes for going live, kept off GitHub
+launch/

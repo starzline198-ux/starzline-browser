@@ -41,11 +41,12 @@ impl Found {
     }
     /// What it will be able to do, in plain words, most serious first.
     pub fn access(&self) -> Vec<String> {
-        let mut out = vec![]; let hosts = self.hosts(); let everywhere = |h: &&str| *h == "<all_urls>" || h.split_once("://").is_some_and(|x| x.1.starts_with("*/"));
+        let mut out = vec![]; let hosts = self.hosts(); let everywhere = |h: &&str| *h == "<all_urls>" || h.split_once("://").is_some_and(|x| { let s = x.1.split('/').next().unwrap_or("").trim_start_matches("*."); s == "*" || !s.is_empty() && !s.contains('.') && !s.starts_with("localhost") }); // "*.com" is as good as everywhere
         if hosts.iter().any(everywhere) { out.push("Read and change everything on every website you visit".to_string()) }
         else if !hosts.is_empty() { let mut l: Vec<_> = hosts.iter().filter_map(|h| h.split_once("://")).map(|x| x.1.split('/').next().unwrap_or("").trim_start_matches("*.").to_string()).filter(|h| !h.is_empty()).collect(); l.sort(); l.dedup(); let more = l.len().saturating_sub(4); l.truncate(4); out.push(format!("Read and change what's on {}{}", l.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })) }
         let has: Vec<_> = self.manifest["permissions"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         for (p, t) in [("debugger", "Take full control of pages"), ("nativeMessaging", "Talk to other programs on this PC"), ("cookies", "Read sign-in cookies for the sites above"), ("history", "Read your browsing history"), ("tabs", "See the addresses of your open tabs"), ("bookmarks", "Read and change your bookmarks"), ("downloads", "Manage your downloads"), ("clipboardRead", "Read what you copy"), ("management", "Manage your other extensions"), ("proxy", "Change how you connect to the internet"), ("privacy", "Change privacy settings"), ("geolocation", "Know where you are")] { if has.contains(&p) { out.push(t.into()) } }
+        if ["optional_permissions", "optional_host_permissions"].iter().any(|k| self.manifest[*k].as_array().is_some_and(|l| !l.is_empty())) { out.push("Ask for more than this later".into()) }
         out
     }
     /// Password managers and wallets are never ticked for you, because a copy that stops being updated is a bigger risk there.
@@ -103,7 +104,7 @@ pub fn installed() -> Vec<Item> { ITEMS.with(|i| i.borrow().clone()) }
 /// Asks the engine what's there and tells the toolbar.
 pub async fn refresh(p: &ICoreWebView2Profile) {
     let m = notes(); let Ok(l) = shield::extensions(p).await else { return };
-    let l = l.iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| x.1 != shield::NAME && !x.1.starts_with("Microsoft")).map(|(id, name, on)| {
+    let l = l.iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| m.contains_key(&x.0) || x.1 != shield::NAME && !x.1.starts_with("Microsoft")).map(|(id, name, on)| {
         let f = Found::read(Path::new(note(&m, &id, "dir")), &id).ok(); let icon = f.as_ref().and_then(Found::icon).and_then(|p| std::fs::read(p).ok()).and_then(|b| favicons::decode(&b, 48)).map(Rc::new);
         Item { name: f.map_or(name, |f| f.name), on, popup: !note(&m, &id, "popup").is_empty(), options: !note(&m, &id, "options").is_empty(), pinned: m.get(&id).is_some_and(|v| v["pin"] == true), icon, id }
     }).collect(); ITEMS.set(l); fire(Event::Setting("extensions".into()))
@@ -120,7 +121,7 @@ pub async fn add(p: &ICoreWebView2Profile, f: Found) -> Res<()> {
     let mut all = notes(); all.insert(text(|t| unsafe { x.Id(t) }), json!({"popup": action["default_popup"].as_str().unwrap_or(""), "options": options, "dir": dir.to_string_lossy(), "version": f.version, "name": f.name})); save_notes(all)?; refresh(p).await; Ok(())
 }
 pub async fn list(p: &ICoreWebView2Profile) -> Res<Value> {
-    let m = notes(); let l = shield::extensions(p).await.map_err(|e| e.message())?.into_iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| x.1 != shield::NAME && !x.1.starts_with("Microsoft"));
+    let m = notes(); let l = shield::extensions(p).await.map_err(|e| e.message())?.into_iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| m.contains_key(&x.0) || x.1 != shield::NAME && !x.1.starts_with("Microsoft"));
     Ok(l.map(|(id, name, on)| { let f = Some(note(&m, &id, "dir")).filter(|d| !d.is_empty()).and_then(|d| Found::read(Path::new(d), &id).ok()); json!({"name": f.as_ref().map_or(name, |f| f.name.clone()), "on": on, "popup": !note(&m, &id, "popup").is_empty(), "options": !note(&m, &id, "options").is_empty(), "version": note(&m, &id, "version"), "access": f.as_ref().map(Found::access).unwrap_or_default(), "icon": f.as_ref().and_then(Found::icon).and_then(|p| picture(&p)), "id": id}) }).collect())
 }
 /// Removes an extension, its data, and our copy of it. A folder someone added before we kept copies is left alone.

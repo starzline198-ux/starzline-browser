@@ -68,6 +68,18 @@ The same four pages, in the same size of window, each with a brand-new profile.
 | Syncs between your devices | **No** | Yes | Yes |
 | Mac, Linux and phones | **No** | Yes | Yes |
 
+## Memory and speed
+
+| | Starzline 1.0.0 | Chrome 159 | Brave 159 |
+|---|---|---|---|
+| Ten tabs, 75 seconds after the last one opened | 1,425 MB | 980 MB | 1,659 MB |
+| After 2 minutes | 827 MB | 2,019 MB | 2,087 MB |
+| After 8 minutes | 823 MB | 1,779 MB | 2,244 MB |
+
+The saving comes from tabs going to sleep, so it isn't there straight away. At the first reading, 75 seconds after the last tab opened, Starzline used 1,425 MB, Brave 1,659 MB and Chrome 980 MB, though Chrome was still loading its pages and doubled a minute later.
+
+Measured on 27 December 2026 on a laptop with 16 GB of memory and Windows 11, with the same 10 sites, a new profile and default settings in each browser. It's the memory Task Manager shows, added up over all of a browser's processes. One run each, so expect your numbers to differ. Speed results and the method are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
 ## Privacy
 
 Starzline itself sends no usage data. Your search engine gets what you type in the address bar, unless you turn that off, and Orb sends page text to the AI provider you set up, only after you ask it something. Microsoft's engine may send some data to Microsoft. [PRIVACY.md](PRIVACY.md) lists everything.

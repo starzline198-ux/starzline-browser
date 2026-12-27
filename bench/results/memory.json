@@ -1,0 +1,171 @@
+{
+ "when": "2026-12-27T16:30:04.587Z",
+ "pc": {
+  "ram": "16 GB",
+  "cpu": "Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz",
+  "windows": "10.0.26100"
+ },
+ "sites": [
+  "https://en.wikipedia.org/wiki/Lighthouse",
+  "https://www.bbc.com/news",
+  "https://github.com/microsoft/vscode",
+  "https://www.theguardian.com/international",
+  "https://developer.mozilla.org/en-US/",
+  "https://www.youtube.com/",
+  "https://www.nasa.gov/",
+  "https://www.imdb.com/chart/top/",
+  "https://www.python.org/",
+  "https://edition.cnn.com/"
+ ],
+ "settle": 75,
+ "idle": 420,
+ "results": [
+  {
+   "name": "chrome",
+   "version": "159.0.8154.113",
+   "tabs": 10,
+   "titles": [
+    "Breaking News, Latest News and Videos | CNN",
+    "Welcome to Python.org",
+    "IMDb Top 250 movies",
+    "NASA",
+    "YouTube",
+    "MDN Web Docs",
+    "Latest news, sport and opinion from the Guardian",
+    "GitHub - microsoft/vscode: Visual Studio Code · GitHub",
+    "BBC News - Breaking news, video and the latest top stories from the U.S. and around the world",
+    "Lighthouse - Wikipedia"
+   ],
+   "loaded": 980,
+   "processes": 22,
+   "later": [
+    {
+     "seconds": 140,
+     "mb": 2019
+    },
+    {
+     "seconds": 206,
+     "mb": 2171
+    },
+    {
+     "seconds": 269,
+     "mb": 2197
+    },
+    {
+     "seconds": 333,
+     "mb": 2147
+    },
+    {
+     "seconds": 396,
+     "mb": 1764
+    },
+    {
+     "seconds": 459,
+     "mb": 1777
+    },
+    {
+     "seconds": 498,
+     "mb": 1779
+    }
+   ]
+  },
+  {
+   "name": "brave",
+   "version": "159.1.101.68",
+   "tabs": 10,
+   "titles": [
+    "Breaking News, Latest News and Videos | CNN",
+    "Welcome to Python.org",
+    "IMDb Top 250 movies",
+    "NASA",
+    "YouTube",
+    "MDN Web Docs",
+    "Latest news, sport and opinion from the Guardian",
+    "GitHub - microsoft/vscode: Visual Studio Code · GitHub",
+    "BBC News - Breaking news, video and the latest top stories from the U.S. and around the world",
+    "Lighthouse - Wikipedia"
+   ],
+   "loaded": 1659,
+   "processes": 26,
+   "later": [
+    {
+     "seconds": 140,
+     "mb": 2087
+    },
+    {
+     "seconds": 205,
+     "mb": 2371
+    },
+    {
+     "seconds": 270,
+     "mb": 2386
+    },
+    {
+     "seconds": 336,
+     "mb": 2225
+    },
+    {
+     "seconds": 401,
+     "mb": 2257
+    },
+    {
+     "seconds": 468,
+     "mb": 2237
+    },
+    {
+     "seconds": 499,
+     "mb": 2244
+    }
+   ]
+  },
+  {
+   "name": "starzline",
+   "version": "1.0.0",
+   "tabs": 10,
+   "titles": [
+    "Breaking News, Latest News and Videos | CNN",
+    "Welcome to Python.org",
+    "IMDb Top 250 movies",
+    "NASA",
+    "YouTube",
+    "MDN Web Docs",
+    "Latest news, sport and opinion from the Guardian",
+    "GitHub - microsoft/vscode: Visual Studio Code · GitHub",
+    "BBC News - Breaking news, video and the latest top stories from the U.S. and around the world",
+    "Lighthouse - Wikipedia"
+   ],
+   "loaded": 1425,
+   "processes": 22,
+   "later": [
+    {
+     "seconds": 139,
+     "mb": 827
+    },
+    {
+     "seconds": 203,
+     "mb": 828
+    },
+    {
+     "seconds": 266,
+     "mb": 893
+    },
+    {
+     "seconds": 332,
+     "mb": 823
+    },
+    {
+     "seconds": 396,
+     "mb": 818
+    },
+    {
+     "seconds": 460,
+     "mb": 823
+    },
+    {
+     "seconds": 499,
+     "mb": 823
+    }
+   ]
+  }
+ ]
+}

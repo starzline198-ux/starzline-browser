@@ -10,7 +10,7 @@
 
 After 8 minutes, Starzline used 54% less than Chrome and 63% less than Brave.
 
-The saving comes from tabs going to sleep, so it isn't there straight away. At the first reading, 75 seconds after the last tab opened, Starzline used 1,425 MB, Brave 1,659 MB and Chrome 980 MB, though Chrome was still loading its pages and doubled a minute later.
+The saving comes from tabs going to sleep, so it isn't there straight away. At the first reading, 75 seconds after the last tab opened, Starzline used 1,425 MB, Brave 1,659 MB and Chrome 980 MB. About a minute later it was 827, 2,087 and 2,019 MB.
 
 Measured on 27 December 2026 on a laptop with 16 GB of memory and Windows 11, with the same 10 sites, a new profile and default settings in each browser. It's the memory Task Manager shows, added up over all of a browser's processes. One run each, so expect your numbers to differ.
 

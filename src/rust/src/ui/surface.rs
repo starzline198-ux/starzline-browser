@@ -88,6 +88,8 @@ impl Surface {
     pub fn els(&self) -> Vec<El> { self.st.borrow().els.clone() }
     pub fn el(&self, id: &str) -> Option<El> { self.st.borrow().els.iter().find(|e| e.id == id).cloned() }
     pub fn focused(&self) -> Option<String> { self.st.borrow().focus.clone() }
+    /// Shows the pointer that suits what's under the mouse.
+    fn point_with(&self) { let e = self.hot().and_then(|i| self.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if !e.arrow && !e.off && (e.hand || self.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; unsafe { if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } } }
     pub fn hot(&self) -> Option<String> { self.st.borrow().hot.clone() }
     pub fn wanted(&self) -> Option<(f32, f32)> { self.st.borrow().want }
     /// Screen pixels of a box in our units.
@@ -134,7 +136,9 @@ impl Surface {
             WM_MOUSEMOVE => {
                 if !std::mem::replace(&mut self.st.borrow_mut().tracking, true) { let _ = unsafe { TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }) }; }
                 if w.0 & 1 != 0 && let Some(f) = self.drag.borrow().clone() { f(x, y, false) }
-                self.set_hot(self.hit(x, y).filter(|e| !e.off || !e.tip.is_empty()).map(|e| e.id));
+                let was = self.hot(); self.set_hot(self.hit(x, y).filter(|e| !e.off || !e.tip.is_empty()).map(|e| e.id));
+                // Windows asks which pointer to show before saying the mouse has moved, so without this it's one step behind
+                if w.0 & 1 == 0 && self.hot() != was { self.point_with() }
             }
             // tests run on a screen the real pointer is never on, so Windows says it left straight away
             WM_MOUSELEAVE if cfg!(debug_assertions) && std::env::var_os("STARZLINE_TEST_HOVER").is_some() => {}
@@ -188,7 +192,7 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
         WM_SIZE => { s.redraw(); LRESULT(0) }
         clock::FRAME => { s.frames.set(false); let f = s.tick.borrow().clone(); if let Some(f) = f { if f() { s.next_frame() } else { *s.tick.borrow_mut() = None } } if s.wants.replace(false) && s.alive() { s.redraw(); let _ = UpdateWindow(h); } LRESULT(0) }
         WM_MOUSEWHEEL => { let f = s.wheel.borrow().clone(); if let Some(f) = f { let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 }; let _ = ScreenToClient(h, &mut p); f(p.y as f32 / s.scale(), (w.0 >> 16) as u16 as i16 as f32 / 120.0); return LRESULT(0) } DefWindowProcW(h, m, w, l) }
-        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { let e = s.hot().and_then(|i| s.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if !e.arrow && !e.off && (e.hand || s.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } LRESULT(1) }
+        WM_SETCURSOR if (l.0 & 0xFFFF) as u32 == HTCLIENT => { s.point_with(); LRESULT(1) }
         WM_COMMAND if l.0 != 0 => { input::notify(HWND(l.0 as *mut _), (w.0 >> 16) as u32); LRESULT(0) }
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => input::paint_colours(HWND(l.0 as *mut _), HDC(w.0 as *mut _)).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),
         WM_GETOBJECT => uia::answer(&s, w, l).unwrap_or_else(|| DefWindowProcW(h, m, w, l)),

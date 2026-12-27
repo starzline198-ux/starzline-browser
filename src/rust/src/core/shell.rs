@@ -1,6 +1,6 @@
 //! Asking Windows to open things.
 use super::{downloads, paths::log};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -13,8 +13,19 @@ fn run(what: &str, args: Option<&str>) {
 /// Opening a program runs it, so this goes through the normal route where Windows can warn first.
 pub fn open_file(path: &str) { run(path, None) }
 pub fn open_uri(uri: &str) { run(uri, None) }
+/// Our own file explorer, if this person has it opening their folders. File Explorer ignores that choice when it's started by name.
+fn starzline_files() -> Option<PathBuf> { unsafe {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW}; let mut b = [0u16; 1024]; let mut n = size_of_val(&b) as u32;
+    if RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Classes\Folder\shell\open\command"), PCWSTR::null(), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut n)).is_err() { return None }
+    ours(&String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)])).filter(|p| p.is_file())
+} }
+fn ours(command: &str) -> Option<PathBuf> { let p = PathBuf::from(command.strip_prefix('"')?.split('"').next()?); (p.is_absolute() && p.file_name()?.eq_ignore_ascii_case("StarzlineFiles.exe")).then_some(p) }
 pub fn show_in_folder(path: &str) {
     let p = Path::new(path);
+    if let Some(exe) = starzline_files() {
+        let mut c = std::process::Command::new(exe); if p.exists() { c.arg("--select").arg(p); } else { c.arg(p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(downloads::folder)); }
+        match c.spawn() { Ok(_) => return, Err(e) => log(format!("Starzline Files didn't open: {e}")) }
+    }
     if p.exists() { return run("explorer.exe", Some(&format!("/select,\"{path}\""))) }
     let dir = p.parent().filter(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(downloads::folder);
     run("explorer.exe", Some(&format!("\"{}\"", dir.display())));
@@ -39,6 +50,15 @@ pub fn unzip(zip: &std::path::Path, to: &std::path::Path) -> Result<(), String> 
     if done.status.success() { Ok(()) } else { Err("That file couldn't be unpacked. It may be damaged.".into()) }
 }
 
+#[cfg(test)]
+mod folder_tests {
+    #[test] fn only_our_own_explorer_is_started_directly() {
+        assert_eq!(super::ours(r#""C:\Some Where\StarzlineFiles.exe" "%1""#).unwrap(), std::path::Path::new(r"C:\Some Where\StarzlineFiles.exe"));
+        for c in [r#""C:\Other\Files.exe" "%1""#, r"C:\x\StarzlineFiles.exe %1", r#""StarzlineFiles.exe" "%1""#, r#""C:\x\evil.exe" "StarzlineFiles.exe""#, "\"", ""] { assert_eq!(super::ours(c), None, "{c}") }
+    }
+    /// Opens a real window, so it only runs when asked for.
+    #[test] #[ignore] fn shows_a_file_for_real() { super::show_in_folder(&std::env::var("STARZLINE_SHOW").unwrap()) }
+}
 #[cfg(test)]
 mod drag_tests {
     /// Other programs ask for the file in this form when it's dropped on them.

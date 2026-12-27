@@ -88,7 +88,7 @@ impl Edit {
         let high = if self.many { r.h } else { self.line_height().min(r.h) }; let y = r.y + ((r.h - high) / 2.0).floor(); let px = |v: f32| (v * scale).round() as i32; let s = (px(r.x), px(y), px(r.w), px(high)); if self.spot.replace(s) != s { let _ = SetWindowPos(h, None, s.0, s.1, s.2, s.3, SWP_NOZORDER | SWP_NOACTIVATE); }
     } }
 }
-impl Drop for Edit { fn drop(&mut self) { unsafe { EDITS.with(|m| m.borrow_mut().remove(&(self.hwnd().0 as isize))); if IsWindow(Some(self.hwnd())).as_bool() { let _ = DestroyWindow(self.hwnd()); } let _ = DeleteObject(self.font.get().into()); let _ = DeleteObject(self.brush.get().into()); } } }
+impl Drop for Edit { fn drop(&mut self) { unsafe { let _ = EDITS.try_with(|m| m.borrow_mut().remove(&(self.hwnd().0 as isize))); if IsWindow(Some(self.hwnd())).as_bool() { let _ = DestroyWindow(self.hwnd()); } let _ = DeleteObject(self.font.get().into()); let _ = DeleteObject(self.brush.get().into()); } } }
 
 /// Rubs out the word before the cursor.
 fn erase_word(e: &Edit) { let (a, b) = e.selection(); if a == b { let t: Vec<u16> = e.text().encode_utf16().collect(); let mut i = a.min(t.len()); let blank = |c: u16| char::from_u32(c as u32).is_some_and(char::is_whitespace); while i > 0 && blank(t[i - 1]) { i -= 1 } while i > 0 && !blank(t[i - 1]) { i -= 1 } e.select(i, a) } let s = wide(""); e.send(EM_REPLACESEL, 1, s.as_ptr() as isize); }

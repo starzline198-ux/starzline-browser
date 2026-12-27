@@ -26,4 +26,9 @@ test("menus, views and sorting", O, async () => {
 test("a big folder opens quickly and scrolls to the end", O, async () => {
   mkdirSync(at("Big")); for (let i = 0; i < 6000; i++) writeFileSync(at(`Big/file ${i}.txt`), ""); await f.go(at("Big")); await until(async () => (await f.ui("names")).includes("6,000 items"), "all of them"); await f.keys("end"); await f.sees("file 5999.txt"); await f.keys("ctrl+a"); await until(async () => (await f.ui("names")).some(n => n.includes("6,000 picked")), "all picked"); await f.go(f.root); await f.sees("notes.txt");
 });
+test("the pointer is a finger over things that take one click, and an arrow over files", O, async () => {
+  await f.go(f.root); await f.sees("notes.txt"); const over = name => f.ui("pointer", { name });
+  for (const n of ["New tab", "Home", "Recycle Bin", "Sort by name"]) assert.equal(await over(n), "finger", n);
+  for (const n of ["notes.txt", "Invoices", "Close"]) assert.equal(await over(n), "arrow", n);
+});
 test("opening a file is left to Windows, and nothing went wrong on the way", O, async () => { await f.pick("notes.txt"); await f.keys("enter"); await until(() => f.log().includes("open " + at("notes.txt")), "the request"); assert.doesNotMatch(f.log(), /Unhandled|panick|Refused|already borrowed/); });

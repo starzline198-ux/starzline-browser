@@ -35,4 +35,4 @@ reg delete "HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}" 
 The first line also removes anything another program put there. Making this the default is refused when that's the case, so normally there's nothing else.
 
 ## Not there yet
-Programs that start `explorer.exe` by name still get File Explorer. The Recycle Bin, Control Panel, phones and libraries open in File Explorer. There's no preview pane, no looking inside zip files, and no split view.
+Programs that start `explorer.exe` with a folder still get File Explorer, and so does Win+E on Windows 11 24H2, which ignores the setting. Starzline Browser's "Show in folder" starts Starzline Files itself when it's the one opening folders. The Recycle Bin, Control Panel, phones and libraries open in File Explorer. There's no preview pane, no looking inside zip files, and no split view.

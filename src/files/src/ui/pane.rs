@@ -83,7 +83,7 @@ fn two_lines(s: &str, wide: f32) -> String {
 /// The control for one file, and its background. `words` is where a press means the file itself rather than the space beside it.
 fn control(ui: &mut Ui, w: &Rc<Window>, t: &Rc<Tab>, n: usize, e: &Entry, plate: Rect, words: Rect) {
     let p = ui.p; let id = format!("file{n}"); let on = t.is_picked(n); let hot = ui.lit(&id, true); if on { ui.pen.fill(plate, 8.0, p.accent.fade(if p.dark { 0.2 } else { 0.24 })) } if hot > 0.0 { ui.pen.fill(plate, 8.0, p.hover.fade(if on { 0.5 } else { 0.8 } * hot)) } if t.cursor.get() == Some(n) && w.by_keys.get() { ui.pen.outline(plate, 8.0, 1.5, p.accent.fade(0.9)) }
-    let (a, b, c, d, m) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone()); ui.add(El { id, rect: plate, role: Role::Item, name: e.name.clone(), status: if on { "Picked" } else { "" }, selected: on, press: Some(Rc::new(move |_| a.press_file(n, words))), click: Some(Rc::new(move || b.release_file(n))), double: Some(Rc::new(move || c.open_nth(n, false))), middle: Some(Rc::new(move || m.open_nth(n, true))), right: Some(Rc::new(move || d.file_menu(n))), ..Default::default() })
+    let (a, b, c, d, m) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone()); ui.add(El { id, rect: plate, arrow: true, role: Role::Item, name: e.name.clone(), status: if on { "Picked" } else { "" }, selected: on, press: Some(Rc::new(move |_| a.press_file(n, words))), click: Some(Rc::new(move || b.release_file(n))), double: Some(Rc::new(move || c.open_nth(n, false))), middle: Some(Rc::new(move || m.open_nth(n, true))), right: Some(Rc::new(move || d.file_menu(n))), ..Default::default() })
 }
 /// The box for a new name, if this is the file being renamed.
 fn rename_box(ui: &mut Ui, w: &Rc<Window>, e: &Entry, r: Rect) -> bool {

@@ -301,7 +301,7 @@ impl Window {
         let profile = || self.tabs.borrow().iter().find_map(|t| t.core()).and_then(|v| env::profile(&v).ok());
         match e {
             Event::Theme => { self.colour_frame(true); if let Some(p) = profile() { env::apply_settings(&p, self.private) } if let Some(o) = &*self.orb.borrow() { o.redraw(); o.retint() } popup::redraw_all() } Event::Bookmarks => self.layout(), Event::Downloads => { self.redraw(); if let Some(p) = &*self.downloads_panel.borrow() { p.redraw() } } Event::EngineLost => self.engine_lost(), Event::Update => self.layout(),
-            Event::Setting(k) => { if k == "zoom" || k == "pageZoom" { let l = self.tabs.borrow().clone(); for t in l { t.fit_zoom() } popup::redraw_all() } if ["tracking", "savePasswords", "autofill"].contains(&k.as_str()) && let Some(p) = profile() { env::apply_settings(&p, self.private) } if k.starts_with("shield") && !self.private && let Some(p) = profile() { exec::spawn(shield::sync(p)) } if k == "siteTint" { self.colour_frame(false) } if k.starts_with("ai") && let Some(o) = &*self.orb.borrow() { o.redraw() } if k != "window" { self.layout() } }
+            Event::Setting(k) => { if k == "zoom" || k == "pageZoom" { let l = self.tabs.borrow().clone(); for t in l { t.fit_zoom() } popup::redraw_all() } if ["tracking", "savePasswords", "autofill", "downloadPath"].contains(&k.as_str()) && let Some(p) = profile() { env::apply_settings(&p, self.private) } if k.starts_with("shield") && !self.private && let Some(p) = profile() { exec::spawn(shield::sync(p)) } if k == "siteTint" { self.colour_frame(false) } if k.starts_with("ai") && let Some(o) = &*self.orb.borrow() { o.redraw() } if k != "window" { self.layout() } }
         }
     }
 

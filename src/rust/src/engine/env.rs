@@ -84,7 +84,9 @@ pub fn apply_settings(p: &ICoreWebView2Profile, private: bool) {
     let s = settings::cur();
     let track = if private { COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT } else { match s.tracking.as_str() { "off" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, "basic" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC, "strict" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT, _ => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED } };
     let (pw, fill) = (!private && s.save_passwords, !private && s.autofill); drop(s);
+    let folder = windows::core::HSTRING::from(crate::core::downloads::folder().as_os_str()); // the engine picks a free name by looking here
     let go = || -> Result<()> { unsafe {
+        p.SetDefaultDownloadFolderPath(&folder)?;
         p.SetPreferredColorScheme(if private || theme::is_dark() { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK } else { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT })?;
         p.cast::<ICoreWebView2Profile3>()?.SetPreferredTrackingPreventionLevel(track)?;
         let six: ICoreWebView2Profile6 = p.cast()?; six.SetIsPasswordAutosaveEnabled(pw)?; six.SetIsGeneralAutofillEnabled(fill)

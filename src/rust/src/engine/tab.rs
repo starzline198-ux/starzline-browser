@@ -474,7 +474,7 @@ impl Tab {
     fn on_download(&self, a: ICoreWebView2DownloadStartingEventArgs) {
         let _ = unsafe { a.SetHandled(true) }; let d = match unsafe { a.GetDeferral() } { Ok(d) => d, Err(e) => return log(format!("Download: {e}")) }; let me = self.rc(); // we show our own panel
         spawn(async move {
-            let folder = downloads::folder(); let mut path = downloads::path_for(&folder, &text(|p| unsafe { a.ResultFilePath(p) })); let mut ok = true;
+            let folder = downloads::folder(); let theirs = text(|p| unsafe { a.ResultFilePath(p) }); let mut path = downloads::path_for(&folder, &theirs); mark(&format!("download: engine {theirs}, there {:?}, ours {}", std::fs::metadata(&theirs).map(|m| (m.len(), m.modified().ok().and_then(|t| t.elapsed().ok()))), path.display())); let mut ok = true;
             if settings::cur().ask_download {
                 exec::sleep(1).await; // let the engine's callback return before opening a dialog
                 let owner = me.window().map(|w| w.hwnd()); match dialogs::save_file(owner, &path, &[("All files", "*.*")]) { Some(p) => path = p, None => { ok = false; let _ = unsafe { a.SetCancel(true) }; } }

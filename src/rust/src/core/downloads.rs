@@ -69,12 +69,12 @@ pub fn folder() -> PathBuf {
     let p = PathBuf::from(&settings::cur().download_path);
     if !p.as_os_str().is_empty() && p.is_dir() { p } else { paths::home().join("Downloads") }
 }
-/// A path in the folder that isn't taken. Only the last part of the name is used, so it can't point anywhere else.
 /// Where to save a file the engine wants to put at `theirs`. The engine has already picked a free name, and may have put an empty file there to hold it, which isn't a reason to pick another.
 pub fn path_for(folder: &Path, theirs: &str) -> PathBuf {
     let p = Path::new(theirs); let held = |m: std::fs::Metadata| m.is_file() && m.len() == 0 && m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(10));
     if p.parent() == Some(folder) && std::fs::symlink_metadata(p).map_or(true, held) { p.into() } else { free_path(folder, theirs) }
 }
+/// A path in the folder that isn't taken. Only the last part of the name is used, so it can't point anywhere else.
 pub fn free_path(folder: &Path, name: &str) -> PathBuf {
     let name = name.rsplit(['/', '\\', ':']).next().filter(|n| !n.is_empty() && !n.chars().all(|c| c == '.')).unwrap_or("download");
     let (stem, ext) = match name.rfind('.') { Some(i) if i > 0 => name.split_at(i), _ => (name, "") };

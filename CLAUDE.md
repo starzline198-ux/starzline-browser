@@ -17,7 +17,7 @@ A Windows browser in Rust: our own drawn window around Microsoft's WebView2 (Chr
 The exe is locked while a copy is running, so close test copies (by PID) before building.
 
 ## Where things are
-In `src/rust/src`: `core/` data and rules, no UI. `engine/` tabs, the web engine, internal pages and their bridge, measuring, tab sleeping. `ai/` Orb. `import.rs` other browsers. `ui/` the window. `src/web/` the `starzline://` pages (plain TypeScript), packed into the exe by `build.rs`. More in `docs/ARCHITECTURE.md`.
+`src/files` is Starzline Files, a separate file explorer: see `docs/FILES.md`. In `src/rust/src`: `core/` data and rules, no UI. `engine/` tabs, the web engine, internal pages and their bridge, measuring, tab sleeping. `ai/` Orb. `import.rs` other browsers. `ui/` the window. `src/web/` the `starzline://` pages (plain TypeScript), packed into the exe by `build.rs`. More in `docs/ARCHITECTURE.md`.
 
 ## Rules that matter
 - Everything runs on one interface thread. Never hold a `RefCell` borrow (`settings::cur()` included) across a call that can pump messages or change the same data: menus, dialogs, `SetFocus`, engine calls.

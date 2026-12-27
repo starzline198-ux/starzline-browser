@@ -27,7 +27,7 @@ $walker = New-Object Windows.Automation.TreeWalker (New-Object Windows.Automatio
 function Dig($e, $c, $control) { $n = $walker.GetFirstChild($e); while ($n) { try { if ($n.FindFirst($T::Element, $c) -and -not $n.Current.IsOffscreen -and (-not $control -or ($n.Current.ClassName -ne 'StarzlineTab' -and $n.Current.ControlType -ne [Windows.Automation.ControlType]::Text -and $n.Current.ControlType -ne [Windows.Automation.ControlType]::ToolTip))) { return $n }; $r = Dig $n $c $control; if ($r) { return $r } } catch {}; $n = $walker.GetNextSibling($n) }; $null }
 function All($e, $out) { $n = $walker.GetFirstChild($e); while ($n) { try { $out.Add($n) | Out-Null; All $n $out } catch {}; $n = $walker.GetNextSibling($n) } }
 function Need($m) { for ($i=0; $i -lt 20; $i++) { $e = if ($m.id) { Find $m.id $A::AutomationIdProperty } else { Find $m.name $A::NameProperty }; if ($e) { return $e }; Start-Sleep -Milliseconds 100 }; throw "no control: $($m.id)$($m.name)" }
-$vk=@{ctrl=0x11;shift=0x10;alt=0x12;tab=9;enter=13;esc=27;f11=0x7A;f5=0x74;left=0x25;right=0x27;del=0x2E;down=0x28;plus=0xBB;minus=0xBD}
+$vk=@{ctrl=0x11;shift=0x10;alt=0x12;tab=9;enter=13;esc=27;f11=0x7A;f5=0x74;left=0x25;right=0x27;del=0x2E;down=0x28;plus=0xBB;minus=0xBD;f2=0x71;home=0x24;end=0x23;up=0x26;back=8;menu=0x5D}
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $r = @{ ok = $true }
   try { $m = $line | ConvertFrom-Json

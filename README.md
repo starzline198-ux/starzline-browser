@@ -68,10 +68,6 @@ The same four pages, in the same size of window, each with a brand-new profile.
 | Syncs between your devices | **No** | Yes | Yes |
 | Mac, Linux and phones | **No** | Yes | Yes |
 
-## Memory and speed
-
-<!-- PERFORMANCE -->
-
 ## Privacy
 
 Starzline itself sends no usage data. Your search engine gets what you type in the address bar, unless you turn that off, and Orb sends page text to the AI provider you set up, only after you ask it something. Microsoft's engine may send some data to Microsoft. [PRIVACY.md](PRIVACY.md) lists everything.

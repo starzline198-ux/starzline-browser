@@ -2,7 +2,7 @@
 import test, { before, beforeEach, after } from "node:test"; import assert from "node:assert/strict"; import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs"; import { join } from "node:path"; import { Files, fill } from "./files-app.mjs"; import { sleep, until } from "./harness.mjs";
 let f; const at = n => join(f.root, n), is = n => existsSync(at(n)), O = { timeout: 45000 };
 before(async () => { f = new Files(); fill(f.root); await f.start(); await f.sees("notes.txt"); }, O); /** Each test starts with one tab on the made-up folder, whatever the last one left behind. */
-beforeEach(async () => { await f.keys("esc"); for (let n = (await f.ui("tabs")).length; n > 1; n--) await f.keys("ctrl+w"); await f.go(f.root); await f.sees("notes.txt"); }, O); after(async () => { await f.stop().catch(e => console.log(e.message)); f.clean(); });
+beforeEach(async () => { await f.keys("esc"); for (let n = (await f.ui("tabs")).length; n > 1; n--) await f.keys("ctrl+w"); await f.go(f.root); await f.sees("notes.txt"); }, O); after(async () => { await f.stop(); const l = f.log(); f.clean(); assert.doesNotMatch(l, /Unhandled/, "it closed cleanly"); });
 
 test("lists a folder in Windows' order and says how much is in it", O, async () => {
   const n = await f.ui("names"), at = x => n.indexOf(x); assert.ok(at("Holiday 2025") < at("beach.png")); assert.ok(at("page 2.txt") > 0 && at("page 2.txt") < at("page 10.txt")); assert.ok(n.includes("15 items")); assert.deepEqual(await f.ui("windows"), ["stuff - Starzline Files"]);

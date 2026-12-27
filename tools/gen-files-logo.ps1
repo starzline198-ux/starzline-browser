@@ -1,12 +1,14 @@
-# Draws the Starzline Files icon: a folder with the Starzline mark on it, its ray running off the right edge.
+# Draws the Starzline Files icon: a navy folder with a gold tab, and the Starzline mark in gold with its line running off the right edge.
 Add-Type -AssemblyName PresentationCore, WindowsBase
-$root = Split-Path $PSScriptRoot; $c = New-Object Windows.Media.BrushConverter
-$folder = 'M 28 60 C 28 48 37 40 48 40 L 98 40 C 106 40 111 43 116 49 L 126 62 L 208 62 C 220 62 228 71 228 82 L 228 196 C 228 208 220 216 208 216 L 48 216 C 37 216 28 208 28 196 Z'
-$star = 'M 112 84 C 116 121 122 131 147 136 L 228 140 L 228 146 L 147 150 C 122 155 116 165 112 202 C 108 165 102 155 58 143 C 102 131 108 121 112 84 Z'
+$root = Split-Path $PSScriptRoot; $c = New-Object Windows.Media.BrushConverter; $gold = $c.ConvertFrom('#F2C85B')
+$back = [Windows.Media.Geometry]::Parse('M 12 60 C 12 43 23 33 39 33 L 92 33 C 102 33 108 36 114 44 L 127 59 L 216 59 C 233 59 244 70 244 87 L 244 190 L 12 190 Z')
+$front = [Windows.Media.Geometry]::Parse('M 12 101 C 12 88 22 80 34 80 L 222 80 C 234 80 244 88 244 101 L 244 197 C 244 213 233 224 217 224 L 39 224 C 23 224 12 213 12 197 Z')
+$star = [Windows.Media.Geometry]::Parse('M 102 94 C 106 131 112 140 137 145 L 244 149 L 244 156 L 137 160 C 112 165 106 174 102 211 C 98 174 92 165 55 152.5 C 92 140 98 131 102 94 Z')
+$face = New-Object Windows.Media.LinearGradientBrush ([Windows.Media.ColorConverter]::ConvertFromString('#27345A')), ([Windows.Media.ColorConverter]::ConvertFromString('#1A2340')), 90
 function Render([int]$s) {
-  $v = New-Object Windows.Media.DrawingVisual; $d = $v.RenderOpen(); $d.PushTransform((New-Object Windows.Media.ScaleTransform ($s/256), ($s/256)))
-  $d.DrawGeometry($c.ConvertFrom('#F2C85B'), $null, [Windows.Media.Geometry]::Parse($folder)); $pen = $null; if ($s -le 32) { $pen = New-Object Windows.Media.Pen $c.ConvertFrom('#1D2742'), (220/$s) }
-  $d.PushClip([Windows.Media.Geometry]::Parse($folder)); $d.DrawGeometry($c.ConvertFrom('#1D2742'), $pen, [Windows.Media.Geometry]::Parse($star)); $d.Pop(); $d.Pop(); $d.Close()
+  $v = New-Object Windows.Media.DrawingVisual; $d = $v.RenderOpen(); $d.PushTransform((New-Object Windows.Media.ScaleTransform ($s/256), ($s/256))); $d.DrawGeometry($c.ConvertFrom('#D9A53A'), $null, $back); $d.DrawGeometry($face, $null, $front)
+  # small sizes need a heavier star to stay legible
+  $pen = $null; if ($s -le 48) { $pen = New-Object Windows.Media.Pen $gold, (220/$s) }; $d.PushClip($front); $d.DrawGeometry($gold, $pen, $star); $d.Pop(); $d.Pop(); $d.Close()
   $b = New-Object Windows.Media.Imaging.RenderTargetBitmap $s,$s,96,96,([Windows.Media.PixelFormats]::Pbgra32); $b.Render($v); $e = New-Object Windows.Media.Imaging.PngBitmapEncoder; $e.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($b)); $m = New-Object IO.MemoryStream; $e.Save($m); ,$m.ToArray()
 }
 $sizes = 16,20,24,32,40,48,64,128,256; $imgs = @($sizes | ForEach-Object { ,(Render $_) }); $w = New-Object IO.BinaryWriter ([IO.File]::Create("$root\src\files\files.ico")); $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count); $off = 6 + 16*$sizes.Count

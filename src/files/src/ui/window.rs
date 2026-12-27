@@ -35,11 +35,13 @@ pub struct Window {
     address: RefCell<Option<Rc<Edit>>>, search: RefCell<Option<Rc<Edit>>>, editing: Cell<bool>, pub renaming: RefCell<Option<(PathBuf, Rc<Edit>)>>, then_rename: RefCell<Option<PathBuf>>, typed: RefCell<(String, Option<Instant>)>,
     pub shape: Cell<Shape>, pub seen_scroll: Cell<f32>, pub side_scroll: Cell<f32>, pub hold: RefCell<Option<Hold>>, pub band: Cell<Option<Rect>>, at: Cell<(f32, f32)>, dragged: Cell<bool>, was_picked: Cell<bool>, pub by_keys: Cell<bool>,
     drops: RefCell<Vec<(Rect, PathBuf)>>, drop_lit: Cell<Option<Rect>>, working: Cell<u32>, last_focus: Cell<HWND>, ready: Cell<bool>,
+    /// Someone asked to close it while files were still being worked on.
+    leaving: Cell<bool>,
 }
 
 impl Window {
     pub fn create() -> Option<Rc<Self>> {
-        let w = Rc::new_cyclic(|me| Self { me: me.clone(), surface: Default::default(), tabs: Default::default(), active: Default::default(), closed: Default::default(), before: Default::default(), strip: Default::default(), wide_tab: Cell::new(0.0), address: Default::default(), search: Default::default(), editing: Cell::new(false), renaming: Default::default(), then_rename: Default::default(), typed: Default::default(), shape: Default::default(), seen_scroll: Cell::new(0.0), side_scroll: Cell::new(0.0), hold: Default::default(), band: Cell::new(None), at: Default::default(), dragged: Cell::new(false), was_picked: Cell::new(false), by_keys: Cell::new(false), drops: Default::default(), drop_lit: Cell::new(None), working: Cell::new(0), last_focus: Default::default(), ready: Cell::new(false) });
+        let w = Rc::new_cyclic(|me| Self { me: me.clone(), surface: Default::default(), tabs: Default::default(), active: Default::default(), closed: Default::default(), before: Default::default(), strip: Default::default(), wide_tab: Cell::new(0.0), address: Default::default(), search: Default::default(), editing: Cell::new(false), renaming: Default::default(), then_rename: Default::default(), typed: Default::default(), shape: Default::default(), seen_scroll: Cell::new(0.0), side_scroll: Cell::new(0.0), hold: Default::default(), band: Cell::new(None), at: Default::default(), dragged: Cell::new(false), was_picked: Cell::new(false), by_keys: Cell::new(false), drops: Default::default(), drop_lit: Cell::new(None), working: Cell::new(0), last_focus: Default::default(), ready: Cell::new(false), leaving: Cell::new(false) });
         let ((x, y, cx, cy), max) = place(); let (a, b) = (w.me.clone(), w.me.clone()); let hook = Box::new(move |h: HWND, m: u32, wp: WPARAM, lp: LPARAM| a.upgrade().and_then(|w| w.message(h, m, wp, lp)));
         let s = Surface::new(None, "Starzline Files", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, Default::default(), (x, y, cx, cy), false, Some(hook), move |ui| if let Some(w) = b.upgrade() { w.draw(ui) })?; let h = s.hwnd();
         let (a, b, c) = (w.me.clone(), w.me.clone(), w.me.clone()); *s.wheel.borrow_mut() = Some(Rc::new(move |_, by| if let Some(w) = a.upgrade() { w.wheel(by) })); *s.grab.borrow_mut() = Some(Rc::new(move |x, y, _| if let Some(w) = b.upgrade() { w.at.set((x, y)); w.dragged.set(false); *w.hold.borrow_mut() = None })); *s.drag.borrow_mut() = Some(Rc::new(move |x, y, done| if let Some(w) = c.upgrade() { w.dragging(x, y, done) })); *w.surface.borrow_mut() = Some(s);
@@ -189,7 +191,7 @@ impl Window {
     fn act_then(self: &Rc<Self>, j: Job, after: impl FnOnce(&Rc<Self>) + 'static) {
         let w = self.clone(); let said = match &j { Job::Delete { what, forever: false } => Some(if let [p] = &**what { format!("{} is in the Recycle Bin. Ctrl+Z puts it back.", folder_name(p)) } else { format!("{} are in the Recycle Bin. Ctrl+Z puts them back.", core::items(what.len())) }), _ => None }; let fresh = matches!(j, Job::NewFolder { .. } | Job::NewFile { .. }); self.working.set(self.working.get() + 1); self.redraw();
         exec::spawn(async move {
-            let r = ops::run(w.hwnd(), j).await; w.working.set(w.working.get() - 1); if !w.surface().alive() { return } match r {
+            let r = ops::run(w.hwnd(), j).await; w.working.set(w.working.get() - 1); if !w.surface().alive() { return } if w.leaving.get() && w.working.get() == 0 { let _ = unsafe { PostMessageW(Some(w.hwnd()), WM_CLOSE, WPARAM(0), LPARAM(0)) }; return } match r {
                 Ok(d) => { if let Some(s) = said.filter(|_| d.undo.is_some()) { w.toast(&s) } if let Some(u) = d.undo { app::remember(u) } if let Some(t) = w.active() { if !d.made.is_empty() { if fresh { *w.then_rename.borrow_mut() = d.made.first().cloned() } t.pick_when_there(d.made) } t.load(&w, true) } after(&w) }
                 Err(e) => { w.toast(&e); w.reload() }
             } places::look(); w.redraw()
@@ -291,6 +293,8 @@ impl Window {
             WM_SIZE => { if w.0 as u32 == SIZE_MINIMIZED { exec::after(1500, app::resting); } else { self.redraw(); self.save_place(); let _ = UpdateWindow(h); } Some(LRESULT(0)) } WM_MOVE => { self.save_place(); None }
             WM_DPICHANGED => { let r = &*(l.0 as *const RECT); let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); Some(LRESULT(0)) } WM_SETTINGCHANGE => { theme::system_changed(); None }
             WM_ACTIVATE => { if w.0 & 0xFFFF == 0 { self.last_focus.set(GetFocus()); popup::hide_tip(); return None } app::used(self); let f = self.last_focus.get(); let _ = SetFocus(Some(if IsWindow(Some(f)).as_bool() && IsWindowVisible(f).as_bool() { f } else { h })); Some(LRESULT(0)) }
+            // closing now would stop a copy halfway
+            WM_CLOSE if self.working.get() > 0 => { self.leaving.set(true); self.toast("Still working on your files. This closes by itself when that's done."); Some(LRESULT(0)) }
             WM_DESTROY => { drop::refuse(h); for t in self.tabs.borrow().iter() { t.rest() } self.renaming.borrow_mut().take(); app::closed(self); None } _ => None,
         }
     } }

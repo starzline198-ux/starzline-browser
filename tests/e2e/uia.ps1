@@ -47,6 +47,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'windows' { $r.v = @(Mains | ForEach-Object { $_.Current.Name }) }
       'keys' { $h = [IntPtr](Mains | Where-Object { -not $m.window -or $_.Current.Name -match $m.window } | Select-Object -First 1).Current.NativeWindowHandle; [U]::SetForegroundWindow($h) | Out-Null; Start-Sleep -Milliseconds 60
         $ks = @($m.keys.ToLower().Split('+') | ForEach-Object { if ($vk[$_]) { [byte]$vk[$_] } else { [byte][char]$_.ToUpper() } }); $mods = [byte[]]@($ks | Select-Object -SkipLast 1); if ($ks.Count -eq 1) { $mods = [byte[]]@() }; [U]::Press($h, $mods, $ks[-1]) | Out-Null }
+      # a window Windows itself put up about files, like the one that asks whether to replace something
+      'asked' { $r.v = [bool](Tops | Where-Object { $_.Current.ClassName -eq 'OperationStatusWindow' }) }
+      'dismiss' { (Tops | Where-Object { $_.Current.ClassName -eq 'OperationStatusWindow' } | Select-Object -First 1).GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close() }
       'close' { foreach ($w in Mains) { if (-not $m.window -or $w.Current.Name -match $m.window) { $w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close(); break } } }
       default { throw 'unknown' } } }
   catch { $r = @{ ok = $false; error = "$($_.Exception.Message)" } }

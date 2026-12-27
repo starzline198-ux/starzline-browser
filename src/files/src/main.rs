@@ -23,4 +23,5 @@ mod tests;
 mod ui;
 mod watch;
 
-fn main() { std::process::exit(app::main()) }
+/// Everything is saved by the time `app::main` returns. Ending here, without Windows tidying up each thread first, keeps leftover pieces of a closed window from tripping over each other.
+fn main() { let r = app::main(); unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), r as u32); } }

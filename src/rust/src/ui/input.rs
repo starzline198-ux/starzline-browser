@@ -131,3 +131,9 @@ pub fn clipboard() -> String { unsafe {
     use windows::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT}; if OpenClipboard(None).is_err() { return String::new() }
     let s = GetClipboardData(CF_UNICODETEXT.0 as u32).ok().map(|d| { let g = HGLOBAL(d.0); let p = GlobalLock(g) as *const u16; if p.is_null() { return String::new() } let max = GlobalSize(g) / 2; let n = (0..max).find(|i| *p.add(*i) == 0).unwrap_or(max); let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n)); let _ = GlobalUnlock(g); s }).unwrap_or_default(); let _ = CloseClipboard(); s
 } }
+/// Starzline Files uses this. The browser itself never writes to the clipboard.
+#[allow(dead_code)]
+pub fn copy(s: &str) { unsafe {
+    use windows::Win32::System::{DataExchange::*, Memory::*, Ole::CF_UNICODETEXT}; let t = wide(s); if OpenClipboard(None).is_err() { return } let _ = EmptyClipboard();
+    if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2) { let p = GlobalLock(g) as *mut u16; if !p.is_null() { std::ptr::copy_nonoverlapping(t.as_ptr(), p, t.len()); let _ = GlobalUnlock(g); let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))); } } let _ = CloseClipboard();
+} }

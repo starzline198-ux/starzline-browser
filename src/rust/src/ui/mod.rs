@@ -8,7 +8,6 @@ pub mod icondata;
 pub mod input;
 pub mod marks;
 pub mod menus;
-pub mod orb;
 pub mod panels;
 pub mod popup;
 pub mod strip;

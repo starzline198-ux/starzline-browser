@@ -5,7 +5,7 @@ The first version of Starzline was C# and WPF. This one is Rust. The aim was the
 ## Rules followed
 - The app tests are the judge. The same files drove the C# program and drive this one.
 - Profiles carry over: settings, bookmarks, history, downloads, icons and open tabs keep their names and formats.
-- Security limits were ported before features: which pages may talk to the program, what private windows may reach, and what Orb must ask about.
+- Security limits were ported before features: which pages may talk to the program, and what private windows may reach.
 - No new features and no redesign until the tests passed.
 
 ## What is different inside

@@ -30,7 +30,6 @@ If they match, choose **More info**, then **Run anyway**. If they don't, delete 
 
 - **Puts tabs to sleep.** Tabs you leave are frozen after a minute and suspended after five, and come back where you left them. Tabs with sound, a download or unsent typing are left alone. The Memory manager shows measured figures for every tab.
 - **Blocks ads and trackers** before they load. This is called Shield, and you can turn it off for any site.
-- **Orb, an assistant that can use the page.** It reads, clicks, types, and turns lists into Excel or CSV files. It asks before anything that matters. You bring your own AI account, or run a model on your PC with Ollama.
 - **Moves you in** from Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox or Zen: bookmarks, history, download list and favourite sites.
 - **Runs extensions** you bring over from Chrome, Edge or Brave, or add from a file.
 - **Updates in one click.** A bar tells you when there's a new version. Press Update, and Starzline installs it, opens again and brings your tabs back. Every update is signed, and one that isn't is refused.
@@ -38,11 +37,11 @@ If they match, choose **More info**, then **Run anyway**. If they don't, delete 
 
 ### What it looks like
 
-| Sleeping tabs | Orb, beside a page |
+| Sleeping tabs | Wallpapers and colours |
 |---|---|
-| ![The Memory manager with six tabs suspended](site/img/memory.webp) | ![Orb's panel open beside a web page](site/img/orb.webp) |
-| **Wallpapers and colours** | **Updating** |
-| ![The Customise panel](site/img/looks.webp) | ![The update bar](site/img/update.webp) |
+| ![The Memory manager with six tabs suspended](site/img/memory.webp) | ![The Customise panel](site/img/looks.webp) |
+
+![The update bar](site/img/update.webp)
 
 ## What it doesn't do
 
@@ -82,7 +81,7 @@ Measured on 27 December 2026 on a laptop with 16 GB of memory and Windows 11, wi
 
 ## Privacy
 
-Starzline itself sends no usage data. Your search engine gets what you type in the address bar, unless you turn that off, and Orb sends page text to the AI provider you set up, only after you ask it something. Microsoft's engine may send some data to Microsoft. [PRIVACY.md](PRIVACY.md) lists everything.
+Starzline itself sends no usage data. Your search engine gets what you type in the address bar, unless you turn that off. Microsoft's engine may send some data to Microsoft. [PRIVACY.md](PRIVACY.md) lists everything.
 
 ## Starzline Files
 

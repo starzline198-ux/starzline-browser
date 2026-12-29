@@ -41,7 +41,7 @@ section { padding-top: clamp(88px, 12vw, 152px) }
 .facts { padding-top: clamp(56px, 7vw, 88px) } .facts dl { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 14px } .facts div { padding: 24px 26px } .facts div + div { border-left: 1px solid var(--line) }
 .facts dt { color: var(--soft); font-size: .97rem } .facts dd { font-size: 2.7rem; font-weight: 600; line-height: 1.2; letter-spacing: -.03em; margin-top: 6px } .facts small { font-size: 1.05rem; font-weight: 400; letter-spacing: 0; color: var(--soft) } .facts .soft { font-size: .94rem; font-weight: 400; line-height: 1.45; letter-spacing: 0 }
 
-.pair { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 5vw, 72px); align-items: center } .pair.flip { grid-template-columns: 7fr 5fr } .pair.flip .words { order: 2 }
+.pair { display: grid; grid-template-columns: 5fr 7fr; gap: clamp(28px, 5vw, 72px); align-items: center }
 .words p { margin-top: 16px; color: var(--soft) } .words p + p { margin-top: 12px }
 .ticks { list-style: none; padding: 0; margin-top: 22px; display: grid; gap: 11px } .ticks li { padding-left: 28px; position: relative } .ticks li::before { content: ""; position: absolute; left: 4px; top: .42em; width: 6px; height: 11px; border: solid var(--gold); border-width: 0 2px 2px 0; transform: rotate(42deg) }
 
@@ -75,7 +75,7 @@ footer { border-top: 1px solid var(--line); padding-block: 36px 48px; color: var
   body { font-size: 16.5px } .wrap { width: calc(100% - 40px) }
   header nav a:not(.keep) { display: none } nav { gap: 18px }
   .facts dl { grid-template-columns: 1fr 1fr } .facts div:nth-child(3) { border-left: 0 } .facts div:nth-child(n+3) { border-top: 1px solid var(--line) } .facts div { padding: 18px } .facts dd { font-size: 2.1rem }
-  .pair, .pair.flip, .faq, footer .wrap { grid-template-columns: 1fr } .pair.flip .words { order: 0 } .grid { grid-template-columns: 1fr 1fr; gap: 32px 28px }
+  .pair, .faq, footer .wrap { grid-template-columns: 1fr } .grid { grid-template-columns: 1fr 1fr; gap: 32px 28px }
   th, td { padding: 12px 10px } 
 }
 @media (max-width: 520px) { .grid { grid-template-columns: 1fr } .hero .button, .last .button { width: 100% } .switch label { padding: 8px 14px } td, thead th { width: auto } }

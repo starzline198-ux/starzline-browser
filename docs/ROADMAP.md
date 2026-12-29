@@ -3,14 +3,13 @@
 ## Next
 - **Code signing** with a Windows certificate, so the SmartScreen warning eventually goes away.
 - Drag a tab out into its own window; tab groups.
-- Real-model tests for Orb.
 
 ## Later
 - Extensions from the Chrome Web Store. WebView2 only loads unpacked ones today.
 - Reading mode, split view, vertical tabs.
 
 ## Other systems
-The interface and web engine are Windows-only. Most of `core/`, `ai/` and the pages in `src/web` could be reused; the window and engine layers would be rewritten: WKWebView on macOS, WebKitGTK on Linux. Neither is Chromium, so both would need their own compatibility testing.
+The interface and web engine are Windows-only. Most of `core/` and the pages in `src/web` could be reused; the window and engine layers would be rewritten: WKWebView on macOS, WebKitGTK on Linux. Neither is Chromium, so both would need their own compatibility testing.
 
 ## Versions
 `version` in `src/rust/Cargo.toml` is the only place to change. Major: something people rely on changes. Minor: new features. Patch: fixes.

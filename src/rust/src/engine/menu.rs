@@ -1,4 +1,4 @@
-//! Adjusts the right-click menu on web pages: tabs instead of windows, your search engine, and the assistant.
+//! Adjusts the right-click menu on web pages: tabs instead of windows, your search engine.
 use super::com::{get, h, text, yes};
 use super::{env, tab::Tab};
 use crate::core::{omnibox, settings};
@@ -20,7 +20,7 @@ pub fn customise(t: &Rc<Tab>, a: &ICoreWebView2ContextMenuRequestedEventArgs) ->
     let words = if yes(|p| at.HasSelection(p)) { text(|p| at.SelectionText(p)).trim().to_string() } else { String::new() };
     if !words.is_empty() {
         let shown = if words.chars().count() > 28 { format!("{}…", words.chars().take(28).collect::<String>().trim_end()) } else { words.clone() }.replace('\r', "").replace('\n', " "); let w1 = words.clone();
-        add.push(make(format!("Search {} for “{shown}”", settings::engine_name()), Box::new(move |t| if let Some(w) = t.window() { w.open_tab(Some(&settings::search_url(&w1)), true, Some(t)); }))?); if !t.private && settings::cur().ai_button { add.push(make("Ask Orb about this".into(), Box::new(move |t| if let Some(w) = t.window() { w.ask_orb(&words) }))?) }
+        add.push(make(format!("Search {} for “{shown}”", settings::engine_name()), Box::new(move |t| if let Some(w) = t.window() { w.open_tab(Some(&settings::search_url(&w1)), true, Some(t)); }))?);
     }
     if !add.is_empty() { add.push(env.CreateContextMenuItem(&h(""), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR)?); for (n, i) in add.iter().enumerate() { items.InsertValueAtIndex(n as u32, i)? } } Ok(())
 } }

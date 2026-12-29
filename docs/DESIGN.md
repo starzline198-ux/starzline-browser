@@ -12,10 +12,7 @@ Dark is true black with neutral greys on it. Dark blue is the original twilight 
 Corners: 9 for tabs and buttons, 12 to 13 for cards, 18 for the search box. Only things that float have a shadow: the front tab, menus and the search box. Rows are separated by space or a hairline, not boxes.
 
 ## Motion
-90 to 320 ms, ease out. Tabs grow and shrink into place, the frame changes colour smoothly, menus fade. Nothing loops except loading and Orb thinking. Everything respects Windows' "Animation effects" setting.
-
-## Orb
-A lit ball with two eyes in the accent colour. He looks around and blinks while thinking and is still otherwise. On a page he is an arrow with the ball attached, plus a thin glow at the edges, so it is always clear who is moving the pointer.
+90 to 320 ms, ease out. Tabs grow and shrink into place, the frame changes colour smoothly, menus fade. Nothing loops except loading. Everything respects Windows' "Animation effects" setting.
 
 ## Words
 Plain, short, honest. Say what happens: "Suspend background tabs". Errors say what to do next.

@@ -2,7 +2,6 @@
 //! messages from anything other than our own pages are dropped before they get here.
 use super::com::{h, text};
 use super::{env, extensions, lifecycle, measure, shield, tab::Tab};
-use crate::ai::client;
 use crate::core::{passwords, Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
@@ -49,7 +48,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "settings.get" => if t.private { Value::Null } else { settings::to_json() }, "settings.set" => { settings::set(s(&a["key"]), a["value"].clone())?; settings::to_json() }
         "theme" => { let [accent, on, words] = theme::accent_hex(false); json!({"look": theme::look(), "accent": accent, "onAccent": on, "accentText": words}) } "engines" => settings::ENGINES.iter().map(|e| json!({"id": e.0, "name": e.1})).collect(),
         "go" => { let r = omnibox::resolve(s(&a["text"]), false); if a["newTab"] == true { w.open_tab(Some(&r.url), true, Some(t)); } else { t.go(r, true) } Value::Null }
-        "open" => { w.open_internal(s(&a["page"])); Value::Null } "run" => { let c = s(&a["command"]); if ["newPrivate", "assistant", "suspendOthers", "newTab"].contains(&c) { w.run(c) } Value::Null }
+        "open" => { w.open_internal(s(&a["page"])); Value::Null } "run" => { let c = s(&a["command"]); if ["newPrivate", "suspendOthers", "newTab"].contains(&c) { w.run(c) } Value::Null }
         "suggest" => {
             let q = s(&a["text"]).to_string(); if q.trim().is_empty() { return Ok(json!([])) } let local: Vec<_> = if t.private { vec![] } else { suggest::local(&q, &[]).into_iter().skip(1).take(3).collect() }; let online = if !t.private && suggest::may_send(&q) { suggest::online(q).await } else { vec![] };
             let kind = |k| match k { suggest::Kind::Go => "go", suggest::Kind::Search => "search", suggest::Kind::History => "history", suggest::Kind::Bookmark => "bookmark", suggest::Kind::Tab => "tab" }; online.iter().take(5).map(|q| json!({"kind": "search", "text": q, "url": settings::search_url(q), "detail": ""})).chain(local.iter().map(|l| json!({"kind": kind(l.kind), "text": l.text, "url": l.url, "detail": l.detail}))).collect()
@@ -125,10 +124,6 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "import.sources" => exec::background(import::find).await.unwrap_or_default().iter().map(|x| json!({"id": x.id, "browser": x.browser, "profile": x.profile, "firefox": x.firefox})).collect(),
         "import.run" => { let all = exec::background(import::find).await.unwrap_or_default(); let Some(x) = all.iter().find(|x| x.id == s(&a["id"])) else { return oops("That browser profile is no longer there") }; to_json(import::run(x, import::Want { bookmarks: wants(a, "bookmarks"), history: wants(a, "history"), downloads: wants(a, "downloads"), shortcuts: wants(a, "shortcuts") }))? }
         "welcome.done" => { settings::edit().welcome_done = true; settings::touch("welcomeDone"); let home = w.home_url(); let t = t.clone(); exec::post(move || t.navigate(&home)); Value::Null }
-        // Orb
-        "ai" => json!({"providers": client::PROVIDERS.iter().map(|p| json!({"id": p.id, "name": p.name, "url": p.url, "model": p.model, "needsKey": p.needs_key})).collect::<Value>(), "hasKey": client::has_key(), "ready": client::ready(), "baseUrl": client::base_url(), "model": client::model()}),
-        "ai.key" => { client::set_key(s(&a["key"]))?; settings::touch("aiProvider"); Value::Null } "ai.models" => client::models().await?.into(),
-        "ai.connect" => { exec::spawn(async move { let w1 = w.clone(); match client::connect(move |u| { w1.open_tab(Some(u), true, None); }).await { Ok(()) => w.toast("Orb is connected."), Err(e) if e == client::STOPPED => {} Err(e) => w.toast(&e) } }); Value::Null }
         _ => return oops("Not available here"),
     })
 }

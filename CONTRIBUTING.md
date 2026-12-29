@@ -14,7 +14,6 @@ Bug reports, ideas and code are all welcome.
 - Websites are treated as hostile. Nothing but Starzline's own pages may talk to the program.
 - No memory or speed claim without a result in `bench/results/`.
 - A tab that might hold unsent typing is never suspended.
-- Orb asks before it types or presses anything that matters, and that is enforced in code.
 - Words in the program are plain: say what happens, without jargon.
 
 Your contribution is shared under the project's licence, [GPL-3.0](LICENSE).

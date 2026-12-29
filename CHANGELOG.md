@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Version numbers follow [semantic versioning](https://semver.org).
 
+## 1.1.0
+
+- Orb, the assistant, is gone, to keep the browser simple. Its button, its settings and its keyboard shortcut went with it.
+- Any AI keys you gave Orb are deleted from this PC the first time the new version opens. To cancel a key altogether, do that on the provider's own website.
+- Everything else you have in Starzline stays as it was.
+
 ## 1.0.0
 
 The first public release.

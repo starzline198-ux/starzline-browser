@@ -1,6 +1,6 @@
 //! Drawing, with Windows' own Direct2D and DirectWrite. Everything is measured in the same units at every screen scale.
 use super::icondata;
-use super::theme::{Color, Palette};
+use super::theme::Color;
 use crate::core::favicons::Picture;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -67,17 +67,6 @@ pub fn layout(s: &str, f: Font, width: f32, wrap: bool, align: Align) -> Text { 
 } }
 impl Text {
     pub fn size(&self) -> (f32, f32) { let mut m = DWRITE_TEXT_METRICS::default(); let _ = unsafe { self.0.GetMetrics(&mut m) }; (m.widthIncludingTrailingWhitespace.min(m.layoutWidth.max(1.0)).ceil(), m.height.ceil()) }
-    pub fn embolden(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
-    /// A book-like face for greetings. Every copy of Windows has it.
-    pub fn serif(&self, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Georgia"), DWRITE_TEXT_RANGE { startPosition: 0, length: len }) }; self.windows_own(0, len); }
-    /// Looks for these letters' face among Windows' own instead of ours.
-    fn windows_own(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontCollection(None, DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; }
-    pub fn mono(&self, at: u32, len: u32) { let _ = unsafe { self.0.SetFontFamilyName(w!("Consolas"), DWRITE_TEXT_RANGE { startPosition: at, length: len }) }; self.windows_own(at, len); }
-    /// Where a run of characters ends up, one box per line.
-    /// The place in the text nearest a point, counted the way Windows counts.
-    pub fn place(&self, x: f32, y: f32) -> u32 { let (mut after, mut inside, mut m) = (false.into(), false.into(), DWRITE_HIT_TEST_METRICS::default()); let _ = unsafe { self.0.HitTestPoint(x, y, &mut after, &mut inside, &mut m) }; m.textPosition + if windows::core::BOOL::as_bool(after) { m.length } else { 0 } }
-    pub fn again(&self) -> Self { Self(self.0.clone()) }
-    pub fn boxes(&self, at: u32, len: u32) -> Vec<Rect> { unsafe { let mut n = 0; let _ = self.0.HitTestTextRange(at, len, 0.0, 0.0, None, &mut n); let mut m = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize]; if self.0.HitTestTextRange(at, len, 0.0, 0.0, Some(&mut m), &mut n).is_err() { return vec![] } m.iter().map(|m| Rect::new(m.left, m.top, m.width, m.height)).collect() } }
 }
 /// Width and height of one line of text.
 pub fn measure(s: &str, f: Font) -> (f32, f32) { layout(s, f, 10000.0, false, Align::Left).size() }
@@ -158,8 +147,6 @@ impl Pen {
     /// A soft shadow below a rounded box.
     pub fn shadow(&self, r: Rect, radius: f32) { for i in (1..=4).rev() { let d = i as f32 * 1.1; self.fill(Rect::new(r.x - d, r.y - d + 1.3, r.w + 2.0 * d, r.h + 2.0 * d), radius + d, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.055 }) } }
     pub fn text(&self, x: f32, y: f32, t: &Text, c: Color) { unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &t.0, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
-    /// Draws text whose coloured parts are given as start, length and colour.
-    pub fn rich(&self, x: f32, y: f32, t: &Text, c: Color, parts: &[(u32, u32, Color)]) { unsafe { for (at, len, c) in parts { if let Ok(b) = self.rt.CreateSolidColorBrush(&c.d2d(), None) { let _ = t.0.SetDrawingEffect(&b, DWRITE_TEXT_RANGE { startPosition: *at, length: *len }); } } self.text(x, y, t, c) } }
     fn at(&self, x: f32, y: f32, k: f32) { unsafe { self.rt.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y }) } }
     fn home(&self) { unsafe { self.rt.SetTransform(&Matrix3x2::identity()) } }
     /// An icon in a square box. The line stays about the same thickness at every size.
@@ -186,20 +173,6 @@ impl Pen {
     pub fn clip(&self, r: Rect) { unsafe { self.rt.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) } }
     pub fn unclip(&self) { unsafe { self.rt.PopAxisAlignedClip() } }
 
-    fn glow(&self, r: Rect, at: (f32, f32), reach: f32, a: Color, b: Color) { unsafe {
-        let stop = |p, c: Color| D2D1_GRADIENT_STOP { position: p, color: c.d2d() }; let Ok(s) = self.rt.CreateGradientStopCollection(&[stop(0.0, a), stop(1.0, b)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
-        let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: r.x + r.w * at.0, Y: r.y + r.h * at.1 }, gradientOriginOffset: Vector2::default(), radiusX: r.w * reach, radiusY: r.h * reach };
-        if let Ok(g) = self.rt.CreateRadialGradientBrush(&p, None, &s) { self.rt.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: r.x + r.w / 2.0, Y: r.y + r.h / 2.0 }, radiusX: r.w / 2.0, radiusY: r.h / 2.0 }, &g) }
-    } }
-    /// Orb: a lit sphere with two eyes. `t` is how long he has been thinking, in seconds, or None when he's still.
-    pub fn orb(&self, r: Rect, p: &Palette, t: Option<f32>) {
-        let s = r.w; let white = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.59 }; let shade = Color { r: 0.08, g: 0.06, b: 0.16, a: 0.36 }; self.dot(r.x + s / 2.0, r.y + s / 2.0, s / 2.0, p.accent);
-        // light from the upper left, shade at the lower right: enough to read as round at any size
-        self.glow(r, (0.32, 0.24), 0.52, white, white.fade(0.0)); self.glow(r, (0.36, 0.3), 0.82, shade.fade(0.0), shade);
-        let (mut look, mut lid) = (0.0, 1.0);
-        if let Some(t) = t { let t = t % 2.4; let go = |from: f32, to: f32, a: f32, b: f32| { let k = ((t - from) / (to - from)).clamp(0.0, 1.0); let k = k * k * (3.0 - 2.0 * k); a + (b - a) * k }; look = if t < 0.9 { go(0.0, 0.35, 0.0, -0.13) } else if t < 1.8 { go(0.9, 1.2, -0.13, 0.13) } else { go(1.8, 2.15, 0.13, 0.0) }; if (1.0..1.16).contains(&t) { lid = ((t - 1.07).abs() / 0.09).max(0.1) } }
-        let ink = Color::of((0x17, 0x1D, 0x33)); for side in [-1.0, 1.0] { let h = s * 0.3 * lid; self.fill(Rect::new(r.x + s * (0.5 + side * 0.1425 + look - 0.0675), r.y + s * 0.47 - h / 2.0, s * 0.135, h), (s * 0.07).min(h / 2.0), ink) }
-    }
 }
 /// A Windows font for the text boxes Windows draws itself.
 pub fn gdi_font(size: f32, scale: f32) -> HFONT { unsafe { CreateFontW(-(size * scale).round() as i32, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, PCWSTR(family().as_ptr())) } }

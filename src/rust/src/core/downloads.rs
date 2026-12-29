@@ -161,12 +161,6 @@ fn explain(r: COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON) -> &'static str {
     }
 }
 
-/// Saves a file Orb made and lists it with the other downloads.
-pub fn save_made(name: &str, bytes: &[u8]) -> Res<String> {
-    let p = free_path(&folder(), name); std::fs::write(&p, bytes).map_err(super::say)?; let path = p.to_string_lossy().into_owned();
-    insert(Item { path: path.clone(), total: bytes.len() as i64, received: bytes.len() as i64, state: "done".into(), ..Default::default() }); Ok(path)
-}
-
 pub fn act(id: &str, action: &str) {
     let Some(d) = find(id) else { return }; let op = d.op.clone();
     // the engine answers these at once with an event, so nothing here may be holding the list

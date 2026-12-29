@@ -6,7 +6,6 @@ Starzline has no accounts, no servers and no way to see what you do. This page l
 - Starzline itself sends no usage data, crash reports or statistics. It asks GitHub whether there's a new version, and you can turn that off.
 - Websites you open get what any browser sends them.
 - Your search engine gets what you type in the address bar, unless you turn suggestions off.
-- Orb sends page content to an AI company, but only after you ask it something, with an account you set up yourself.
 - Microsoft makes the web engine inside Starzline, and that engine may send some data to Microsoft.
 
 ## What Starzline sends
@@ -22,40 +21,6 @@ Starzline has no accounts, no servers and no way to see what you do. This page l
 **Addresses you type.** Starzline tries https first. If a site doesn't answer that way, it tries http, and the address bar then says "Not secure".
 
 **Setup.** If Microsoft WebView2 is missing, setup downloads it from Microsoft and checks Microsoft's signature before running it. Windows 11 already has it.
-
-## Orb, the assistant
-
-Orb does nothing until you send it a message. It has no AI of its own: you choose a provider and enter **your own key**. What you send is handled under that provider's terms, not ours. We never receive it.
-
-**Sent with every message**
-- your messages in this chat, and Orb's instructions
-- the title and address of the open tab, without anything after a "?" in the address. If you ask it to search the web and not about that page, only the site's name is sent.
-- today's date, and the model you chose
-
-**Sent only when Orb reads something to answer you**
-- the visible text of the page, up to about 30,000 characters
-- the names of links, buttons and boxes on it, and what is typed in those boxes
-- the titles and addresses of your open tabs, if it needs to find one. It asks you before reading another tab.
-- lists and tables it collects for a file you asked for
-
-**Never sent**
-- saved passwords, cookies, history, bookmarks, screenshots, or files on your PC
-- password boxes, and boxes Starzline recognises as card details, one-time codes, PINs or bank numbers. This works by recognising the box, so an unusually built page could be missed. Don't use Orb on a page with something you wouldn't want an AI company to see.
-- anything in a private window, where Orb isn't available
-
-**Searching a site.** When Orb looks through a site for you, Starzline fetches up to 40 of its pages, without your cookies.
-
-**Where it goes**
-
-| Provider | What to know |
-|---|---|
-| OpenRouter | Passes your request on to the company that runs the model you picked. Free models may keep or train on what they get. It also receives the name "Starzline". |
-| Google Gemini | On the free tier, Google may use what you send to improve its products. |
-| NVIDIA | Handled under NVIDIA's terms. |
-| FreeLLMAPI, or your own address | Goes to whatever address you enter. |
-| Ollama | Runs on your own PC. Nothing leaves it. |
-
-Your key is stored on your PC, encrypted by Windows for your account. It is only ever sent to the provider it belongs to.
 
 ## Shield
 

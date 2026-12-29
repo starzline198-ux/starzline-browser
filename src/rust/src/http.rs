@@ -30,7 +30,7 @@ pub fn send(r: &Request, mut piece: impl FnMut(&[u8]) -> bool) -> Res<u32> {
         WinHttpQueryHeaders(q.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some((&raw mut code).cast()), &mut len, std::ptr::null_mut()).map_err(fail)?;
         let mut buf = vec![0u8; 16 * 1024];
         loop {
-            // ask how much is waiting first, so words from Orb show up as they arrive instead of in blocks
+            // ask how much is waiting first, so pieces are handed over as they arrive
             let mut n = 0; WinHttpQueryDataAvailable(q.0, &mut n).map_err(fail)?; if n == 0 { break }
             let mut got = 0; WinHttpReadData(q.0, buf.as_mut_ptr().cast(), n.min(buf.len() as u32), &mut got).map_err(fail)?;
             if got == 0 || !piece(&buf[..got as usize]) { break }

@@ -36,8 +36,6 @@ pub struct SettingsData {
     pub download_path: String, pub ask_download: bool,
     /// Only the keyboard shortcuts that differ from the defaults.
     pub keys: Map<String, Value>,
-    // Orb
-    pub ai_provider: String, pub ai_base_url: String, pub ai_model: String, pub ai_button: bool,
     /// Look for a new version of Starzline once a day.
     pub update_check: bool,
     // state
@@ -58,7 +56,7 @@ impl Default for SettingsData {
             suspend_enabled: true, suspend_minutes: 5, freeze_enabled: true, memory_mode: s("balanced"), suspend_pinned: false, never_suspend: vec![],
             tracking: s("balanced"), save_passwords: true, autofill: true, block_popups: true, shield: true, shield_off: vec![],
             download_path: s(""), ask_download: false, keys: Map::new(),
-            ai_provider: s("openrouter"), ai_base_url: s(""), ai_model: s(""), ai_button: true, update_check: true, welcome_done: false, window: None,
+            update_check: true, welcome_done: false, window: None,
         }
     }
 }
@@ -77,10 +75,11 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("searchEngine", &["google", "bing", "duckduckgo", "brave", "ecosia", "custom"]),
     ("memoryMode", &["balanced", "maximum"]),
     ("tracking", &["off", "basic", "balanced", "strict"]),
-    ("aiProvider", &["openrouter", "nvidia", "gemini", "freellmapi", "ollama", "custom"]),
 ];
 
-pub fn load() { FILE.set(Some(JsonFile::open(paths::file("settings.json"), 800))); }
+pub fn load() { FILE.set(Some(JsonFile::open(paths::file("settings.json"), 800))); forget_orb() }
+/// Version 1.0 had an assistant, and kept the keys people gave it. Nothing uses them now, so they don't stay on the PC.
+fn forget_orb() { for p in ["openrouter", "nvidia", "gemini", "freellmapi", "ollama", "custom"] { let _ = std::fs::remove_file(paths::file(&format!("orb-{p}.key"))); } }
 pub fn flush() { file().flush() }
 /// Keep the borrow short: nothing can change a setting while it is held.
 pub fn cur() -> Ref<'static, SettingsData> { file().get() }

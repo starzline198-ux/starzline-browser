@@ -1,8 +1,7 @@
 //! The C# version's unit tests, case for case, so both versions are held to the same behaviour.
-use crate::ai::files::{self, Row};
 use crate::core::{bookmarks::{self, Bookmark}, downloads, favicons, history, new_id, omnibox::{self, resolve}, paths, settings, suggest};
 use crate::import;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::PathBuf;
 
 /// A throwaway profile. Settings and files are per thread, and each test has its own thread.
@@ -40,6 +39,13 @@ fn reads_a_profile_from_the_first_version() {
     let s = settings::cur(); assert_eq!((s.theme.as_str(), s.tab_style.as_str(), s.shortcuts.len()), ("light", "attached", 1)); assert_eq!(s.window.as_ref().unwrap()[2], 900.0); drop(s); assert_eq!(crate::core::commands::owner("Ctrl+Y").as_deref(), Some("newTab")); assert_eq!(crate::core::commands::owner("Ctrl+T"), None); assert_eq!(crate::core::commands::owner("Ctrl+3").as_deref(), Some("tab3"));
 }
 #[test]
+fn what_orb_left_behind_is_cleared_and_the_rest_is_kept() {
+    let p = Profile::new(); for k in ["openrouter", "nvidia", "gemini", "freellmapi", "ollama", "custom"] { std::fs::write(p.0.join(format!("orb-{k}.key")), "x").unwrap() } std::fs::write(p.0.join("passwords.dat"), "x").unwrap();
+    std::fs::write(p.0.join("settings.json"), r#"{"theme":"light","keys":{"assistant":"Ctrl+Y","history":"Ctrl+G"},"aiProvider":"custom","aiBaseUrl":"https://a.example/v1","aiModel":"m","aiButton":false,"updateCheck":false,"welcomeDone":true}"#).unwrap(); settings::load();
+    let s = settings::cur(); assert_eq!((s.theme.as_str(), s.update_check, s.welcome_done), ("light", false, true)); drop(s); use crate::core::commands::owner; assert_eq!((owner("Ctrl+Y"), owner("Ctrl+Shift+Space"), owner("Ctrl+G").as_deref()), (None, None, Some("history")));
+    let left: Vec<String> = std::fs::read_dir(&p.0).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect(); assert!(!left.iter().any(|f| f.starts_with("orb-")), "{left:?}"); assert!(left.iter().any(|f| f == "passwords.dat"));
+}
+#[test]
 fn one_odd_setting_does_not_cost_the_rest() { let p = Profile::new(); std::fs::write(p.0.join("settings.json"), r#"{"theme":"light","suspendMinutes":"soon","showHome":false}"#).unwrap(); settings::load(); let s = settings::cur(); assert_eq!((s.theme.as_str(), s.suspend_minutes, s.show_home), ("light", 5, false)); }
 #[test]
 fn a_damaged_file_falls_back_to_the_backup() {
@@ -63,17 +69,6 @@ fn history_search_delete_clear() {
 fn downloads_never_overwrite() {
     let p = Profile::new(); std::fs::write(p.0.join("a.txt"), "1").unwrap(); let f = downloads::free_path(&p.0, "a.txt"); assert_eq!(f, p.0.join("a (1).txt"));
     for n in ["..\\..\\evil.txt", "C:\\Windows\\x", "../x", "..", "a:b", ""] { let f = downloads::free_path(&p.0, n); assert_eq!(f.parent(), Some(p.0.as_path()), "{n} escaped to {}", f.display()) }
-}
-#[test]
-fn orb_files_names_types_and_formulas() {
-    let _p = Profile::new();
-    for n in ["..\\..\\x", "C:\\Windows\\x", "con", "a/b", "", "x\0y", "COM1", "nul.txt"] { let s = files::safe_name(n, "csv"); assert!(s.ends_with(".csv") && !s.starts_with('.') && !s.contains(['/', '\\', ':', '\0']) && !s.to_lowercase().starts_with("con.") && !s.to_lowercase().starts_with("com1."), "{n} became {s}") }
-    for e in ["run.bat", "x.exe", "x.ps1", "x.lnk"] { assert!(files::from_text(e, "x").is_err(), "{e} was accepted") }
-    let row = |v: Value| -> Row { v.as_object().unwrap().clone() }; let rows = [row(json!({"Name": "=HYPERLINK(\"http://x\")", "Price": "-4.5", "Note": "a,\"b\"\nc"})), row(json!({"Name": "Zoë <b>", "Price": "007", "Extra": "\u{1}x"}))];
-    let csv = String::from_utf8(files::from_rows("t", "csv", &rows, &[]).unwrap().bytes).unwrap(); assert!(csv.contains("'=HYPERLINK"), "formula left live"); assert!(csv.contains(",-4.5,"), "a number was changed");
-    let x = files::from_rows("t", "xlsx", &rows, &[]).unwrap(); let s = String::from_utf8_lossy(&x.bytes); assert!(!s.contains("<f>")); assert!(s.contains(">007<") && !s.contains("<v>007")); assert!(!s.contains('\u{1}') || !s.contains("\u{1}x"), "a character Excel refuses");
-    if let Ok(to) = std::env::var("STARZLINE_XLSX") { std::fs::write(to, &x.bytes).unwrap() }
-    let j: Value = serde_json::from_slice(&files::from_rows("t", "json", &rows, &["price".into()]).unwrap().bytes).unwrap(); assert_eq!(j[0], json!({"Price": "-4.5"}));
 }
 #[test]
 fn memory_figures_are_real() { let all = crate::memory::all(); let me = all[&std::process::id()]; assert!(me.private > 100_000 && me.private < 2_000_000_000, "{me:?}"); assert!(crate::memory::tree(&all, &[me.pid]).iter().any(|p| p.pid == me.pid)); let (t, a) = crate::memory::system(); assert!(t > a && a > 0); }
@@ -130,11 +125,6 @@ fn settings_are_only_written_into_a_page_a_tab_is_opening() {
 fn a_long_site_name_keeps_the_end_that_says_whose_it_is() { assert_eq!(omnibox::short_host("example.com"), "example.com"); let s = omnibox::short_host("accounts.google.com.sign-in.long-enough-to-be-cut.evil.example"); assert!(s.starts_with('…') && s.ends_with(".evil.example") && !s.contains("google") && s.chars().count() == 42, "{s}") }
 #[test]
 fn only_png_icons_are_opened_here() { use crate::core::favicons::is_png; assert!(is_png(b"\x89PNG\r\n\x1a\nrest")); for b in [&b"GIF89a"[..], b"\0\0\x01\0", b"II*\0", b"\xff\xd8\xff", b"RIFF", b"\x89PNG", b""] { assert!(!is_png(b)) } }
-#[test]
-fn a_table_written_as_text_has_no_live_formulas() {
-    let made = |s: &str| String::from_utf8(crate::ai::files::from_text("t.csv", s).unwrap().bytes).unwrap().replace('\u{feff}', "");
-    assert_eq!(made("Name,Moons\r\n=1+1,-5\r\n\"=cmd|x\",\"a,\"\"b\"\"\"\n@x;+1"), "Name,Moons\r\n'=1+1,-5\r\n'=cmd|x,\"a,\"\"b\"\"\"\n'@x;+1");
-}
 #[test]
 fn an_extension_says_plainly_how_much_it_can_reach() {
     use crate::engine::extensions::Found; let ask = |m: serde_json::Value| { let d = std::env::temp_dir().join(format!("sz-ext-{}", crate::core::new_id())); std::fs::create_dir_all(&d).unwrap(); std::fs::write(d.join("manifest.json"), m.to_string()).unwrap(); let r = Found::read(&d, "").unwrap().access(); let _ = std::fs::remove_dir_all(&d); r.join("; ") };

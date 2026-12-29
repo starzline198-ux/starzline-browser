@@ -1,5 +1,5 @@
 //! Sign-ins brought over from a file that Google's or another password manager made. Windows encrypts them for this person's account.
-//! They're only handed out to fill in a page (`secret`), when someone picks one. Nothing here gives a password to a page of ours, to Orb or to the log.
+//! They're only handed out to fill in a page (`secret`), when someone picks one. Nothing here gives a password to a page of ours or to the log.
 use super::{Res, paths, say, shell::seal};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;

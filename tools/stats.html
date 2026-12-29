@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Starzline downloads</title>
+<!-- Open this file in a browser. It reads the public download counts of our GitHub releases, and holds no key. -->
+<style>
+:root { color-scheme: light dark; --back: #f6f7f9; --card: #fff; --line: #dfe2e8; --text: #15171c; --soft: #5a6170; --accent: #2f5fd0; --on: #fff }
+@media (prefers-color-scheme: dark) { :root { --back: #000; --card: #0e0f12; --line: #25282f; --text: #f1f2f5; --soft: #a0a7b5; --accent: #9db8ff; --on: #0b1020 } }
+* { box-sizing: border-box } body { margin: 0; background: var(--back); color: var(--text); font: 15px/1.55 Figtree, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif }
+main { max-width: 860px; margin: 0 auto; padding: 48px 20px 64px } header { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 24px }
+h1 { font-size: 26px; line-height: 1.2; margin: 0 } h2 { font-size: 17px; margin: 36px 0 10px } p { margin: 0 } .soft { color: var(--soft) } #when { font-size: 13px; margin-top: 4px }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 9px 18px; background: var(--accent); color: var(--on); cursor: pointer } button:disabled { opacity: .6; cursor: default } button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px } .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px }
+.tile b { display: block; font-size: 38px; line-height: 1.15; font-weight: 650; margin: 4px 0 } .tile small { font-size: 13px; color: var(--soft) }
+.wide { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px } table { border-collapse: collapse; width: 100%; } th, td { text-align: right; padding: 11px 20px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums } thead th { border: 0; font-size: 13px; font-weight: 500; color: var(--soft) } th:first-child, td:first-child { text-align: left } tbody th { font-weight: 600 }
+@media (max-width: 520px) { th, td { padding: 11px 12px } }
+ul { margin: 0; padding-left: 20px } li { margin: 6px 0 } a { color: var(--accent) } #bad { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; margin-bottom: 16px }
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1>Starzline downloads</h1><p class="soft" id="when" role="status">Asking GitHub</p></div><button id="again">Refresh</button></header>
+  <p id="bad" role="alert" hidden></p>
+  <div class="tiles">
+    <div class="tile"><span>Setup downloads</span><b id="setups">–</b><small id="since">All versions together</small></div>
+    <div class="tile"><span>Newest version</span><b id="newest">–</b><small id="newestAbout">Downloads of this version</small></div>
+    <div class="tile"><span>Update checks</span><b id="checks">–</b><small>Times a copy looked for an update</small></div>
+  </div>
+  <h2>By version</h2>
+  <div class="wide"><table><thead><tr><th scope="col">Version</th><th scope="col">Released</th><th scope="col">Downloads</th><th scope="col">Update checks</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <h2>What these numbers mean</h2>
+  <ul class="soft">
+    <li>A download isn't always an install. Some people download it twice, or never open it.</li>
+    <li>From the second version on, downloads include people who already had Starzline and pressed Update.</li>
+    <li>An installed copy checks for updates when it opens and once a day, so checks show that it's being used, not by how many people.</li>
+    <li>Starzline doesn't report back to us, so nobody can count exact installs. GitHub's own counts are all there is.</li>
+  </ul>
+</main>
+<script>
+const $ = id => document.getElementById(id), n = v => v.toLocaleString(), KEY = "starzline-downloads";
+const day = t => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+let before; try { before = JSON.parse(localStorage.getItem(KEY)); } catch { }
+async function load() {
+  $("again").disabled = true;
+  try {
+    const r = await fetch("https://api.github.com/repos/starzline198-ux/starzline-browser/releases?per_page=100", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? "GitHub allows 60 looks an hour, and they're used up. Try again in a while." : "GitHub answered with error " + r.status + ".");
+    const list = (await r.json()).filter(x => !x.draft).map(x => { const sum = f => x.assets.filter(a => f(a.name)).reduce((t, a) => t + a.download_count, 0); return { name: x.tag_name.replace(/^v/, ""), at: x.published_at, setups: sum(s => s.endsWith(".exe")), checks: sum(s => s === "latest.json") }; });
+    const total = k => list.reduce((t, x) => t + x[k], 0), setups = total("setups");
+    $("setups").textContent = n(setups); $("checks").textContent = n(total("checks")); $("newest").textContent = list.length ? n(list[0].setups) : "–"; $("newestAbout").textContent = list.length ? "Downloads of " + list[0].name : "Nothing released yet";
+    $("since").textContent = before ? n(setups - before.setups) + " more since you looked on " + day(before.at) : "All versions together";
+    $("rows").replaceChildren(...list.map(x => { const tr = document.createElement("tr"); [x.name, day(x.at), n(x.setups), n(x.checks)].forEach((v, i) => { const c = document.createElement(i ? "td" : "th"); if (!i) c.scope = "row"; c.textContent = v; tr.append(c); }); return tr; }));
+    $("when").textContent = "From GitHub at " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); $("bad").hidden = true;
+    try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), setups })); } catch { }
+  } catch (e) { $("bad").textContent = e instanceof TypeError ? "Couldn't reach GitHub. Check your internet, then press Refresh." : e.message; $("bad").hidden = false; $("when").textContent = "Not up to date"; }
+  $("again").disabled = false;
+}
+$("again").addEventListener("click", load); load();
+</script>
+</body>
+</html>

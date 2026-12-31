@@ -31,8 +31,8 @@ thread_local! {
 
 fn number(v: &str) -> Option<[u16; 3]> { let p: Vec<_> = v.split('.').collect(); if p.len() != 3 || !v.bytes().all(|b| b.is_ascii_digit() || b == b'.') { return None } Some([p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?]) }
 fn newer(v: &str, than: &str) -> bool { matches!((number(v), number(than)), (Some(a), Some(b)) if a > b) }
-fn unhex(s: &str) -> Option<Vec<u8>> { if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None } (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect() }
-fn sha256(b: &[u8]) -> Res<[u8; 32]> { let mut h = [0; 32]; unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut h) }.ok().map_err(say)?; Ok(h) }
+pub fn unhex(s: &str) -> Option<Vec<u8>> { if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None } (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect() }
+pub fn sha256(b: &[u8]) -> Res<[u8; 32]> { let mut h = [0; 32]; unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut h) }.ok().map_err(say)?; Ok(h) }
 /// ECDSA on the P-256 curve, done by Windows.
 fn signed(text: &[u8], signature: &[u8], key: &[u8; 64]) -> bool {
     let Ok(h) = sha256(text) else { return false }; if signature.len() != 64 { return false } let mut blob = Vec::with_capacity(72); blob.extend(0x3153_4345u32.to_le_bytes()); blob.extend(32u32.to_le_bytes()); blob.extend(std::hint::black_box(key));

@@ -28,6 +28,19 @@ These were taken over a slow home connection, one browser after another, so they
 | developer.mozilla.org | 0.42 s | 0.79 s | 0.90 s |
 | Drawing test (lower is quicker) | 619 ms | 648 ms | 669 ms |
 
+## Sleeping the oldest tabs sooner (1.3)
+
+With more than five tabs left open, 1.3 suspends the ones left longest ago after two minutes instead of five. Ten sites, three runs of each version taking turns, counting memory Windows has moved to disk as well (committed memory):
+
+| | Given back about two minutes after loading |
+|---|---|
+| 1.2.0 | -33, -9 and 3 MB |
+| 1.3.0 | 143, 340 and 261 MB |
+
+What Task Manager shows hardly changes, because those tabs were already paused and mostly out of memory. After five minutes both versions suspend them anyway. The graphics process went up and down by 300 MB between runs of the same version, so the totals of the two versions shouldn't be compared directly. Results: `bench/results/sleep-oldest.json`.
+
+Tried and left out, because they didn't help: having pages clean up their memory before being paused (4 MB of 1,826), and telling pages to use less the moment they're out of sight (about 200 MB more).
+
 ## How it was measured
 
 `node bench/bench.mjs` opens each browser with a new profile, then these sites one after another, each in front until the next one covers it. It waits 75 seconds, measures, then measures again for 7 minutes with nothing touched. One browser runs at a time, on a desktop nobody can click.

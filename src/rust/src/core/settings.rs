@@ -19,7 +19,7 @@ pub struct Shortcut {
 #[serde(default, rename_all = "camelCase")]
 pub struct SettingsData {
     // appearance
-    pub theme: String, pub accent: String, pub density: String, pub tab_style: String, pub bookmark_bar: String, pub show_home: bool,
+    pub theme: String, pub accent: String, pub density: String, pub tab_style: String, /** The tabs are across the top or down the side, and the side shows names or only icons. */ pub tab_place: String, pub side_slim: bool, pub bookmark_bar: String, pub show_home: bool,
     /// The window frame picks up the colour of the site.
     pub site_tint: bool,
     /// The size sites are shown at, and the ones that have their own.
@@ -31,7 +31,7 @@ pub struct SettingsData {
     // performance
     pub suspend_enabled: bool, pub suspend_minutes: i32, pub freeze_enabled: bool, pub memory_mode: String, pub suspend_pinned: bool, pub never_suspend: Vec<String>,
     // privacy
-    pub tracking: String, pub save_passwords: bool, pub autofill: bool, pub block_popups: bool, pub shield: bool, pub shield_off: Vec<String>,
+    pub tracking: String, pub save_passwords: bool, pub autofill: bool, pub block_popups: bool, pub shield: bool, pub shield_off: Vec<String>, /** Sites where copying and right-clicking always work. */ pub copy_sites: Vec<String>,
     // downloads
     pub download_path: String, pub ask_download: bool,
     /// Only the keyboard shortcuts that differ from the defaults.
@@ -49,12 +49,12 @@ impl Default for SettingsData {
         let s = |x: &str| x.to_string();
         let site = |t: &str, u: &str| Shortcut { id: new_id(), title: s(t), url: s(u) };
         Self {
-            theme: s("system"), accent: s("capella"), density: s("comfortable"), tab_style: s("floating"), bookmark_bar: s("newtab"), show_home: true, site_tint: true, page_zoom: 1.0, zoom: Default::default(),
+            theme: s("system"), accent: s("capella"), density: s("comfortable"), tab_style: s("floating"), tab_place: s("top"), side_slim: false, bookmark_bar: s("newtab"), show_home: true, site_tint: true, page_zoom: 1.0, zoom: Default::default(),
             background: s("sky"), background_dim: 35, show_clock: true, show_recent: true, show_bookmarks: false,
             shortcuts: vec![site("YouTube", "https://www.youtube.com/"), site("Gmail", "https://mail.google.com/"), site("Maps", "https://www.google.com/maps"), site("Drive", "https://drive.google.com/"), site("Wikipedia", "https://www.wikipedia.org/")],
             startup: s("restore"), homepage: s(""), search_engine: s("google"), custom_search_url: s(""), suggestions: true,
             suspend_enabled: true, suspend_minutes: 5, freeze_enabled: true, memory_mode: s("balanced"), suspend_pinned: false, never_suspend: vec![],
-            tracking: s("balanced"), save_passwords: true, autofill: true, block_popups: true, shield: true, shield_off: vec![],
+            tracking: s("balanced"), save_passwords: true, autofill: true, block_popups: true, shield: true, shield_off: vec![], copy_sites: vec![],
             download_path: s(""), ask_download: false, keys: Map::new(),
             update_check: true, welcome_done: false, window: None,
         }
@@ -69,6 +69,7 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("accent", &["capella", "arcturus", "antares", "spica", "rigel", "vega", "sirius"]),
     ("density", &["comfortable", "compact"]),
     ("tabStyle", &["floating", "attached"]),
+    ("tabPlace", &["top", "side"]),
     ("bookmarkBar", &["always", "newtab", "never"]),
     ("background", &["sky", "plain", "dusk", "tide", "moss", "image"]),
     ("startup", &["restore", "newtab", "home"]),

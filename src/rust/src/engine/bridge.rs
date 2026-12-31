@@ -1,8 +1,8 @@
 //! The only door between starzline:// pages and the program. Each request names a command from this list;
 //! messages from anything other than our own pages are dropped before they get here.
 use super::com::{h, text};
-use super::{env, extensions, lifecycle, measure, shield, tab::Tab};
-use crate::core::{passwords, Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, settings, shell, suggest};
+use super::{env, extensions, lifecycle, measure, shelf, shield, tab::Tab};
+use crate::core::{passwords, Res, accounts, bookmarks, commands, downloads, favicons, fileicon, history, now, omnibox::{self, host_of}, paths, session, settings, shell, suggest};
 use crate::ui::{dialogs, panels, theme, window::Window};
 use crate::{app, exec, import};
 use serde_json::{Value, json};
@@ -60,7 +60,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         }
         "update.check" => crate::update::check().await.into(),
         // history
-        "history" => list(history::search(s(&a["text"]), a["from"].as_i64().unwrap_or(0), a["to"].as_i64().unwrap_or(0), 150, a["offset"].as_i64().unwrap_or(0))), "history.delete" => { for i in a["ids"].as_array().into_iter().flatten().filter_map(Value::as_i64) { history::delete_visit(i) } Value::Null }
+        "history" => list(history::search(s(&a["text"]), a["from"].as_i64().unwrap_or(0), a["to"].as_i64().unwrap_or(0), 150, a["offset"].as_i64().unwrap_or(0))), "history.delete" => { let mut gone = vec![]; for i in a["ids"].as_array().into_iter().flatten().filter_map(Value::as_i64) { gone.extend(history::address_of(i)); history::delete_visit(i) } session::forget_urls(&gone); Value::Null }
         // bookmarks
         "bookmarks" => to_json(&*bookmarks::root())?, "bookmarks.search" => to_json(bookmarks::search(s(&a["text"]), 200))?, "bookmarks.add" => { let u = a["url"].as_str().map(web).transpose()?; to_json(bookmarks::add(s(&a["title"]), u.as_deref(), s(&a["folder"]))?)? }
         "bookmarks.edit" => { let u = a["url"].as_str().map(web).transpose()?; bookmarks::edit(s(&a["id"]), a["title"].as_str(), u.as_deref())?; Value::Null } "bookmarks.remove" => { bookmarks::remove(s(&a["id"])); Value::Null } "bookmarks.move" => { bookmarks::move_to(s(&a["id"]), s(&a["folder"]), a["index"].as_i64().unwrap_or(-1) as i32); Value::Null }
@@ -75,7 +75,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "downloads.folder" => { if let Some(f) = dialogs::open_folder(owner, &downloads::folder(), "Save downloads in") { settings::set("downloadPath", f.to_string_lossy().into_owned().into())? } downloads::folder().to_string_lossy().into_owned().into() } "downloads.where" => downloads::folder().to_string_lossy().into_owned().into(),
         // memory
         "memory" => {
-            let m = measure::measure(true).await; let all = app::all_tabs(); let tabs: Vec<_> = all.iter().filter(|x| x.private == t.private).map(|x| { let r = m.tabs.get(&x.id); let u = x.address(); json!({"id": x.id, "title": x.display_title(), "url": u, "host": if x.is_internal() { "Starzline".into() } else { host_of(&u) }, "state": if x.is_active() { "active" } else { x.state.get().name() }, "bytes": r.map(|r| r.bytes), "shared": r.is_some_and(|r| r.shared), "before": x.before.get(), "busy": if x.awake() { x.busy(false) } else { None }, "me": x.id == t.id}) }).collect();
+            let m = measure::measure(true).await; let all = app::all_tabs(); let tabs: Vec<_> = all.iter().filter(|x| x.private == t.private).map(|x| { let r = m.tabs.get(&x.id); let u = x.address(); json!({"id": x.id, "title": x.display_title(), "url": u, "host": if x.is_internal() { "Starzline".into() } else { host_of(&u) }, "state": if x.is_shown() { "active" } else { x.state.get().name() }, "bytes": r.map(|r| r.bytes), "shared": r.is_some_and(|r| r.shared), "before": x.before.get(), "busy": if x.awake() { x.busy(false) } else { None }, "me": x.id == t.id}) }).collect();
             json!({"total": m.total, "ramTotal": m.ram_total, "ramAvailable": m.ram_available, "time": m.time, "samples": measure::samples(), "processes": m.processes, "tabs": tabs, "hidden": all.iter().filter(|x| x.private != t.private).count()})
         }
         "memory.do" => {
@@ -97,7 +97,7 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         // privacy
         "clear" => {
             let hours = a["hours"].as_f64().unwrap_or(0.0); let all = hours <= 0.0; let from = if all { 0 } else { now() - (hours * 3_600_000.0) as i64 }; let mut k = COREWEBVIEW2_BROWSING_DATA_KINDS(0);
-            if wants(a, "history") { history::clear(from, 0); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear(); if all { crate::core::zoom::forget() } }
+            if wants(a, "history") { history::clear(from, 0); session::forget(from); k |= COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY; if all { favicons::clear() } } if wants(a, "downloads") { downloads::clear_finished() } if wants(a, "cookies") { accounts::clear(); if all { crate::core::zoom::forget() } }
             for (n, v) in [("cookies", COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE), ("cache", COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE), ("passwords", COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE), ("autofill", COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL)] { if wants(a, n) { k |= v } }
             if wants(a, "passwords") { passwords::forget(from)? }
             if k.0 != 0 { let p = profile()?.cast::<ICoreWebView2Profile2>().map_err(|e| e.message())?; let (from, to) = (from as f64 / 1000.0, now() as f64 / 1000.0 + 60.0); ask!(done ClearBrowsingDataCompletedHandler, |cb| p.ClearBrowsingDataInTimeRange(k, from, to, &cb)).map_err(|e| e.message())? } Value::Null
@@ -113,6 +113,11 @@ async fn run(t: &Rc<Tab>, name: &str, a: &Value) -> Res<Value> {
         "extensions.choose" => {
             CHOSEN.take(); let f = if s(&a["kind"]) == "file" { dialogs::open_file(owner, &[("Extensions", "*.zip;*.crx")], "Choose the extension you downloaded") } else { dialogs::open_folder(owner, Path::new(""), "Choose the unpacked extension's folder") }; let Some(f) = f else { return Ok(Value::Null) };
             let x = exec::background(move || if f.is_dir() { extensions::Found::read(&f, "") } else { extensions::open_file(&f) }).await.ok_or("It couldn't be read")??; let v = x.json(); if x.too_old() { extensions::tidy(); return oops("It's an older kind of extension that Chromium browsers no longer run") } CHOSEN.set(Some(x)); v
+        }
+        "extensions.shelf" => shelf::list(),
+        "extensions.newer" => { let k = s(&a["key"]).to_string(); exec::background(move || shelf::newer(&k)).await.unwrap_or(Ok(None))?.map_or(Value::Null, Value::from) }
+        "extensions.fetch" => {
+            CHOSEN.take(); let k = s(&a["key"]).to_string(); let x = exec::background(move || shelf::fetch(&k)).await.ok_or("It couldn't be fetched")?.inspect_err(|_| extensions::tidy())?; let v = x.json(); CHOSEN.set(Some(x)); v
         }
         "extensions.add" => { let r = match CHOSEN.take() { Some(x) if a["yes"] == true => extensions::add(&profile()?, x).await, _ => Ok(()) }; let _ = exec::background(extensions::tidy).await; r?; Value::Null }
         "extensions.found" => found_in(s(&a["source"])).await.iter().map(extensions::Found::json).collect(),

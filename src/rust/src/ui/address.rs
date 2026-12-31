@@ -5,7 +5,7 @@ use super::popup::{Kind, Place, Popup};
 use super::surface::{El, Role, Ui, act};
 use super::window::Window;
 use super::menus;
-use crate::core::{bookmarks, favicons, history, omnibox::{self, Resolved}, settings, suggest::{self, Suggestion}};
+use crate::core::{bookmarks, favicons, history, omnibox::{self, Resolved}, session, settings, suggest::{self, Suggestion}};
 use crate::exec;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -17,6 +17,15 @@ pub struct Address { win: RefCell<Weak<Window>>, edit: RefCell<Option<Rc<Edit>>>
 impl Default for Address { fn default() -> Self { Self { win: Default::default(), edit: Default::default(), items: Default::default(), selected: Cell::new(0), typed: Default::default(), plain: Cell::new(false), asked: Cell::new(0), list: Default::default(), editing: Cell::new(0), at: Default::default(), online: Default::default() } } }
 
 fn full_url(w: &Window) -> String { let u = w.active().map(|t| t.address()).unwrap_or_default(); if omnibox::display(&u).is_empty() { String::new() } else { u } }
+/// The sign shown for how far a page can be trusted, and whether that's a warning.
+pub fn safety(t: &crate::engine::tab::Tab) -> (&'static str, bool) {
+    let u = t.address(); let web = omnibox::is_web_url(&u); let warn = web && (u.starts_with("http:") || crate::engine::tab::bad_certificate(&omnibox::host_of(&u))) && !is_local(&u);
+    (if omnibox::display(&u).is_empty() { "search" } else if t.is_internal() { "mark" } else if warn { "triangle-alert" } else if web && u.starts_with("https:") { "lock" } else { "info" }, warn)
+}
+/// A site's name in the room there is. When it's too long the start goes, so "accounts.google.com.something.evil.com" can't pass for Google.
+pub fn fit(site: &str, f: super::gfx::Font, room: f32) -> String {
+    if measure(site, f).0 <= room { return site.into() } let mut c = site.chars(); while c.next().is_some() && measure(&format!("…{}", c.as_str()), f).0 > room {} format!("…{}", c.as_str())
+}
 fn is_local(u: &str) -> bool { Url::parse(u).ok().is_some_and(|u| match u.host() { Some(url::Host::Ipv4(a)) => a.is_loopback(), Some(url::Host::Ipv6(a)) => a.is_loopback(), Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"), None => false }) }
 
 /// Marks a suggestion that came from the search engine. Never shown.
@@ -44,9 +53,9 @@ impl Address {
     }
 
     pub fn draw(&self, ui: &mut Ui, w: &Rc<Window>, r: Rect) {
-        self.at.set(r); let (Some(t), Some(e)) = (w.active(), self.edit()) else { return }; let on = e.focused(); let p = ui.p; let u = t.address(); let d = omnibox::display(&u); let web = omnibox::is_web_url(&u); let host = omnibox::host_of(&u);
+        self.at.set(r); let (Some(t), Some(e)) = (w.active(), self.edit()) else { return }; let on = e.focused(); let p = ui.p; let u = t.address(); let d = omnibox::display(&u); let web = omnibox::is_web_url(&u);
         let near = ui.lit("address", !on); ui.pen.fill(r, 10.0, p.field.mix(p.text, 0.045 * near)); let k = ui.glide("ring", if on { 1.0 } else { 0.0 }, 130.0); if k > 0.0 { ui.pen.outline(r.inset(-1.0), 11.0, 2.0, p.accent.fade(k)) }
-        let warn = web && (u.starts_with("http:") || crate::engine::tab::bad_certificate(&host)) && !is_local(&u); let icon = if d.is_empty() { "search" } else if t.is_internal() { "mark" } else if warn { "triangle-alert" } else if web && u.starts_with("https:") { "lock" } else { "info" };
+        let (icon, warn) = safety(&t);
         let words = if warn { measure("Not secure", font(12.0)).0 + 8.0 } else { 0.0 }; let site = Rect::new(r.x + 4.0, r.y + (r.h - 26.0) / 2.0, 28.0 + words, 26.0); let c = if warn { p.danger } else if t.is_internal() && !d.is_empty() { p.accent_text } else { p.text2 }; let win = w.clone();
         ui.icon_button(site, "", 14.0, c, El { off: !web, help: if warn { "Not secure" } else if web { "Secure connection" } else { "" }.into(), ..act("site", "Site information", move || win.show_site_info()) });
         let ir = Rect::new(site.x, site.y, 28.0, 26.0); if icon == "mark" { ui.pen.solid(icon, ir, 14.0, c) } else { ui.pen.icon(icon, ir, 14.0, c) } if warn { ui.line("Not secure", Rect::new(site.x + 26.0, site.y, words, 26.0), font(12.0), c); }
@@ -55,8 +64,7 @@ impl Address {
         else {
             e.show(false); if d.is_empty() { ui.line(&hint, mid, font(13.5), p.text2); }
             else { let cut = if web { d.find('/').unwrap_or(d.len()) } else { d.len() }; let mut site = d[..cut].to_string();
-                // too long to fit: the start goes, so "accounts.google.com.something.evil.com" can't pass for Google
-                if web && measure(&site, font(13.5)).0 > mid.w { let mut c = site.chars(); while c.next().is_some() && measure(&format!("…{}", c.as_str()), font(13.5)).0 > mid.w {} site = format!("…{}", c.as_str()) }
+                if web { site = fit(&site, font(13.5), mid.w) }
                 let used = ui.line(&site, mid, font(13.5), p.text); if cut < d.len() && used < mid.w - 12.0 { ui.line(&d[cut..], Rect::new(mid.x + used, mid.y, mid.w - used, mid.h), font(13.5), p.text2); } }
         }
         let win = w.clone(); let b = e.clone(); ui.add(El { id: "address".into(), rect: mid, role: Role::Edit, name: "Address and search bar".into(), auto: "Address", focusable: true, value: if on { String::new() } else { full_url(w) }, edit: Some(e), text_cursor: true, press: Some(Rc::new(move |_| if !b.focused() { win.address.focus_all() })), ..Default::default() });
@@ -118,7 +126,7 @@ impl Address {
                 let n = self.items.borrow().len(); let s = (self.selected.get() + if v == VK_DOWN { 1 } else { n - 1 }) % n; self.selected.set(s); let i = self.items.borrow()[s].clone(); e.set(&if i.kind == suggest::Kind::Search || s == 0 { i.text } else { omnibox::display(&i.url) }); e.caret_to_end(); if let Some(p) = &*self.list.borrow() { p.redraw() } true
             }
             VK_DELETE if input::shift() && self.is_open() => {
-                let s = self.selected.get(); let i = self.items.borrow()[s].clone(); if i.kind != suggest::Kind::History { return false } history::delete_url(&i.url); self.items.borrow_mut().remove(s); self.selected.set(s.min(self.items.borrow().len().saturating_sub(1))); self.show(w); true
+                let s = self.selected.get(); let i = self.items.borrow()[s].clone(); if i.kind != suggest::Kind::History { return false } history::delete_url(&i.url); session::forget_urls(&[i.url]); self.items.borrow_mut().remove(s); self.selected.set(s.min(self.items.borrow().len().saturating_sub(1))); self.show(w); true
             }
             VK_ESCAPE => { if self.is_open() { self.close(); let u = full_url(w); e.set(&u); *self.typed.borrow_mut() = u; e.select_all() } else { w.focus_page() } true }
             VK_RETURN => {

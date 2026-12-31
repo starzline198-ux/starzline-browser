@@ -8,6 +8,7 @@ Tests run the real, built program with a throwaway profile. Web pages are driven
 | `browsing` | Navigation, tabs, shortcuts, pop-ups, website isolation, bookmarks, downloads, tab strip |
 | `downloads` | Files finish by themselves, programs the engine has doubts about included, ask before opening those, and keep their "from the internet" mark |
 | `versions` | Opening one version while another is open on the same profile |
+| `reopen` | Ctrl+Shift+T: tabs and windows in order, after a restart, nothing private kept, cleared with history |
 | `session` | Restore, page crash, killed program, crash offer, private windows leaving nothing on disk |
 | `memory`, `memory-auto` | Figures against Windows' own, suspend and return, unsent typing, automatic sleep |
 | `files`, `files-changes` | Starzline Files: looking around, and copying, moving and undoing |
@@ -15,6 +16,8 @@ Tests run the real, built program with a throwaway profile. Web pages are driven
 | `accounts` | The list of Google accounts, from a stand-in for Google's pages |
 | `passwords` | Bringing passwords over, offering them only on their own site, filling only when picked |
 | `extensions` | Installing, pinning and removing |
+| `shelf` | The popular extensions list, against a pretend GitHub. `SHELF=real` fetches the real ones |
+| `windows` | Pulling tabs out into their own window and dropping them back, without loading again |
 | `shield` | Ads and trackers blocked, own files allowed, Google sign-in opens |
 | `hostile` | An extension with every permission still can't reach Starzline's own pages |
 | `update` | Only newer, signed versions are offered; changed or cut-off setup files are refused; one click updates and the tabs come back |

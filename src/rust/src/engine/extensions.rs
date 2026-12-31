@@ -16,7 +16,7 @@ const LARGEST: u64 = 300 << 20;
 
 /// An extension that could be added.
 #[derive(Clone)]
-pub struct Found { pub id: String, pub name: String, pub version: String, pub dir: PathBuf, pub was_on: bool, manifest: Value }
+pub struct Found { pub id: String, pub name: String, pub version: String, pub dir: PathBuf, pub was_on: bool, manifest: Value, /** Which one on our shelf it is, and the release it came from. */ pub shelf: Option<(String, String)> }
 
 fn read_json(p: &Path) -> Option<Value> { let b = std::fs::read(p).ok()?; serde_json::from_slice(b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&b)).ok() }
 pub fn is_id(s: &str) -> bool { s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b)) }
@@ -31,7 +31,7 @@ impl Found {
         let words = m["default_locale"].as_str().filter(|l| l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')).and_then(|l| read_json(&dir.join("_locales").join(l).join("messages.json"))).unwrap_or_default();
         let raw = m["name"].as_str().unwrap_or(""); let name = match raw.strip_prefix("__MSG_").and_then(|k| k.strip_suffix("__")) { Some(k) => words.as_object().and_then(|w| w.iter().find(|x| x.0.eq_ignore_ascii_case(k))).and_then(|x| x.1["message"].as_str()).unwrap_or("").to_string(), None => raw.to_string() };
         let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect(); if name.trim().is_empty() { return Err("That extension has no name, so it can't be shown safely".into()) }
-        Ok(Self { id: id.into(), name: name.trim().into(), version: m["version"].as_str().unwrap_or("").chars().take(30).collect(), dir: dir.into(), was_on: true, manifest: m })
+        Ok(Self { id: id.into(), name: name.trim().into(), version: m["version"].as_str().unwrap_or("").chars().take(30).collect(), dir: dir.into(), was_on: true, manifest: m, shelf: None })
     }
     /// Chromium stopped running the older kind, so WebView2 can't either.
     pub fn too_old(&self) -> bool { self.manifest["manifest_version"].as_i64().unwrap_or(0) < 3 }
@@ -74,6 +74,7 @@ pub fn find(profile: &Path) -> Vec<Found> {
 }
 
 fn home() -> PathBuf { paths::file("Extensions") }
+fn aside(to: &Path) -> PathBuf { to.with_extension("old") }
 /// Copies an extension into our own folder. The engine refuses names that start with "_" at the top, which are the other browser's own notes.
 fn copy(f: &Found, to: &Path) -> Res<()> {
     fn walk(from: &Path, to: &Path, top: bool, left: &mut u64) -> Res<()> {
@@ -85,7 +86,9 @@ fn copy(f: &Found, to: &Path) -> Res<()> {
     }
     let part = to.with_extension("new"); let _ = std::fs::remove_dir_all(&part); let mut left = LARGEST;
     if let Err(e) = walk(&f.dir, &part, true, &mut left) { let _ = std::fs::remove_dir_all(&part); return Err(e) }
-    if to.exists() { std::fs::remove_dir_all(to).map_err(say)? } std::fs::rename(&part, to).map_err(say)
+    // the one that's there is put aside whole, so if anything goes wrong it can come back as it was
+    let old = aside(to); let _ = std::fs::remove_dir_all(&old); if to.exists() && let Err(e) = std::fs::rename(to, &old) { let _ = std::fs::remove_dir_all(&part); return Err(say(e)) }
+    std::fs::rename(&part, to).map_err(|e| { let _ = std::fs::rename(&old, to); say(e) })
 }
 
 // ---------- what we know about the ones that are installed ----------
@@ -109,16 +112,21 @@ pub async fn refresh(p: &ICoreWebView2Profile) {
         Item { name: f.map_or(name, |f| f.name), on, popup: !note(&m, &id, "popup").is_empty(), options: !note(&m, &id, "options").is_empty(), pinned: m.get(&id).is_some_and(|v| v["pin"] == true), icon, id }
     }).collect(); ITEMS.set(l); fire(Event::Setting("extensions".into()))
 }
+/// The release each one from the shelf was added from.
+pub fn from_shelf() -> std::collections::HashMap<String, String> { notes().values().filter_map(|v| Some((v["shelf"].as_str().filter(|s| !s.is_empty())?.to_string(), v["tag"].as_str().unwrap_or("").to_string()))).collect() }
 pub fn pin(id: &str, on: bool) { let mut m = notes(); if let Some(v) = m.get_mut(id) && v.is_object() { v["pin"] = on.into(); let _ = save_notes(m); } ITEMS.with(|i| for x in i.borrow_mut().iter_mut().filter(|x| x.id == id) { x.pinned = on }) }
 
 /// Adds a copy of an extension. Slow parts run on another thread.
 pub async fn add(p: &ICoreWebView2Profile, f: Found) -> Res<()> {
     if f.too_old() { return Err("It's an older kind of extension that Chromium browsers no longer run".into()) }
-    let key = if is_id(&f.id) { f.id.clone() } else { crate::core::new_id() }; let dir = home().join(&key); let (f1, to) = (f.clone(), dir.clone());
+    // the same folder each time, because that decides its number in the engine, and so which saved data is its own
+    let key = if let Some((k, _)) = &f.shelf { format!("shelf-{k}") } else if is_id(&f.id) { f.id.clone() } else { crate::core::new_id() }; let dir = home().join(&key); let (f1, to) = (f.clone(), dir.clone());
     crate::exec::background(move || { std::fs::create_dir_all(home()).map_err(say)?; copy(&f1, &to) }).await.ok_or("It couldn't be copied")??;
-    let x = match shield::add(p, &dir.to_string_lossy()).await { Ok(Some(x)) => x, Ok(None) => return Err("The engine didn't accept it".into()), Err(e) => { let _ = std::fs::remove_dir_all(&dir); return Err(format!("The engine didn't accept it: {}", e.message())) } };
+    let old = aside(&dir); let x = match shield::add(p, &dir.to_string_lossy()).await { Ok(Some(x)) => x, no => {
+        let _ = std::fs::remove_dir_all(&dir); if old.exists() && std::fs::rename(&old, &dir).is_ok() { let _ = shield::add(p, &dir.to_string_lossy()).await; refresh(p).await } return Err(match no { Err(e) => format!("The engine didn't accept it: {}", e.message()), _ => "The engine didn't accept it".into() })
+    } }; let _ = std::fs::remove_dir_all(&old);
     let m = &f.manifest; let action = if m["action"].is_object() { &m["action"] } else { &m["browser_action"] }; let options = m["options_ui"]["page"].as_str().or_else(|| m["options_page"].as_str()).unwrap_or("");
-    let mut all = notes(); all.insert(text(|t| unsafe { x.Id(t) }), json!({"popup": action["default_popup"].as_str().unwrap_or(""), "options": options, "dir": dir.to_string_lossy(), "version": f.version, "name": f.name})); save_notes(all)?; refresh(p).await; Ok(())
+    let mut all = notes(); let id = text(|t| unsafe { x.Id(t) }); let pin = all.get(&id).is_some_and(|v| v["pin"] == true); let (shelf, tag) = f.shelf.clone().unwrap_or_default(); all.insert(id, json!({"pin": pin, "shelf": shelf, "tag": tag, "popup": action["default_popup"].as_str().unwrap_or(""), "options": options, "dir": dir.to_string_lossy(), "version": f.version, "name": f.name})); save_notes(all)?; refresh(p).await; Ok(())
 }
 pub async fn list(p: &ICoreWebView2Profile) -> Res<Value> {
     let m = notes(); let l = shield::extensions(p).await.map_err(|e| e.message())?.into_iter().map(|x| (text(|t| unsafe { x.Id(t) }), text(|t| unsafe { x.Name(t) }), yes(|b| unsafe { x.IsEnabled(b) }))).filter(|x| m.contains_key(&x.0) || x.1 != shield::NAME && !x.1.starts_with("Microsoft"));

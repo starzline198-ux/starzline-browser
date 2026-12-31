@@ -28,10 +28,16 @@ If they match, choose **More info**, then **Run anyway**. If they don't, delete 
 
 ## What it does
 
-- **Puts tabs to sleep.** Tabs you leave are frozen after a minute and suspended after five, and come back where you left them. Tabs with sound, a download or unsent typing are left alone. The Memory manager shows measured figures for every tab.
+- **Puts tabs to sleep.** Tabs you leave are frozen after a minute and suspended after five (two, for the oldest when many are open), and come back where you left them. Tabs with sound, a download or unsent typing are left alone. The Memory manager shows measured figures for every tab.
 - **Blocks ads and trackers** before they load. This is called Shield, and you can turn it off for any site.
 - **Moves you in** from Chrome, Edge, Brave, Opera, Vivaldi, Chromium, Firefox or Zen: bookmarks, history, download list and favourite sites.
-- **Runs extensions** you bring over from Chrome, Edge or Brave, or add from a file.
+- **Runs extensions.** Add popular ones like Dark Reader and SponsorBlock with one click, straight from their makers. Bring others over from Chrome, Edge or Brave, or add them from a file.
+- **Tab groups.** Put tabs together under a name and a colour, and fold them away with a click.
+- **Split view.** Two pages side by side in one window: Alt+Shift+N, or right-click a tab or a link.
+- **Tabs down the side**, with their names or as icons only, if you'd rather have them there.
+- **Sends a page to your phone** with a QR code, made on your PC.
+- **Lets you copy and right-click** on sites that block it, for the sites you choose.
+- **Tabs move between windows.** Drag one out and it gets its own window. Drop it on another window to put it there. The page carries on without loading again.
 - **Updates in one click.** A bar tells you when there's a new version. Press Update, and Starzline installs it, opens again and brings your tabs back. Every update is signed, and one that isn't is refused.
 - **Looks how you like.** Light, true black, wallpapers, or your own photo.
 
@@ -45,7 +51,7 @@ If they match, choose **More info**, then **Run anyway**. If they don't, delete 
 
 ## What it doesn't do
 
-- **Install from the Chrome Web Store.** Its button doesn't work here. Extensions you bring over don't update by themselves either.
+- **Install from the Chrome Web Store.** Its button doesn't work here. Extensions don't update by themselves either: ones from the popular list have an Update button when there's a newer version.
 - **Bring over your sign-ins.** Browsers lock those to themselves. Passwords can come over as the file Google or Chrome lets you save.
 - **Make you anonymous.** Private windows save nothing on this PC, but websites, your employer and your internet provider can still see what you do.
 - **Run on Mac, Linux or phones.** It's built on Microsoft's WebView2, which is only for Windows.

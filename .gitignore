@@ -17,6 +17,7 @@ target/
 .env
 .env.*
 *.pfx
+*.p12
 *.pem
 # drafts and notes for going live, kept off GitHub
 launch/

@@ -36,7 +36,7 @@ pub struct El {
     pub edit: Option<Rc<input::Edit>>, pub value: String,
     /// Shown after resting on it. The first of several lines is the heading.
     pub tip: String, pub text_cursor: bool, pub hand: bool, /// Keeps the arrow where buttons get a finger, for things that can be dragged.
-    pub arrow: bool,
+    pub arrow: bool, /** Can be dragged left and right. */ pub sideways: bool,
     /// When it came up under the pointer by itself. A click meant for something else just before then doesn't count.
     pub since: Option<Instant>,
 }
@@ -58,14 +58,16 @@ pub fn motion() -> bool { let mut on = windows::core::BOOL(1); let _ = unsafe { 
 #[derive(Default)]
 struct State { els: Vec<El>, hot: Option<String>, down: Option<String>, focus: Option<String>, ring: bool, anims: HashMap<String, Anim>, tip: Option<Timer>, tracking: bool, want: Option<(f32, f32)> }
 
+/// A box in whole pixels.
+fn pixels(r: Rect, k: f32) -> RECT { let g = |v: f32| (v * k).round() as i32; RECT { left: g(r.x), top: g(r.y), right: g(r.right()), bottom: g(r.bottom()) } }
 type Draw = Box<dyn Fn(&mut Ui)>;
 type Hook = Box<dyn Fn(HWND, u32, WPARAM, LPARAM) -> Option<LRESULT>>;
 pub struct Surface {
-    pub me: Weak<Surface>, hwnd: Cell<HWND>, pub private: bool, draw: Draw, hook: RefCell<Option<Hook>>, st: RefCell<State>, canvas: RefCell<Canvas>,
+    pub me: Weak<Surface>, hwnd: Cell<HWND>, pub private: bool, draw: Draw, hook: RefCell<Option<Hook>>, st: RefCell<State>, canvas: RefCell<Canvas>, /** Areas further down that are drawn too, each with a picture of its own, so there needn't be one of the whole window. The drawing routine is told which it's in. */ pub parts: RefCell<Vec<Rect>>, canvases: RefCell<Vec<Canvas>>,
     /// How far down the drawing goes, in units. The rest of the window belongs to the page. None is all of it.
     pub extent: Cell<Option<f32>>, /// Buttons here show a finger, as on a website. The toolbar and menus keep the arrow, as in Chrome.
     pub finger: Cell<bool>, pub raised: Cell<bool>, pub changed: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub wheel: RefCell<Option<Rc<dyn Fn(f32, f32)>>>, pub drag: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, /// Told where the button went down, and whether it was a double click.
-    pub grab: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, frames: Cell<bool>, wants: Cell<bool>, /// Moves the window itself, once a frame, for as long as it says there's more to do.
+    pub grab: RefCell<Option<Rc<dyn Fn(f32, f32, bool)>>>, /** How far down the button was last pressed. */ pub pressed: Cell<f32>, frames: Cell<bool>, wants: Cell<bool>, /// Moves the window itself, once a frame, for as long as it says there's more to do.
     pub tick: RefCell<Option<Rc<dyn Fn() -> bool>>>,
 }
 
@@ -78,7 +80,7 @@ fn register() {
 impl Surface {
     pub fn new(parent: Option<HWND>, title: &str, style: WINDOW_STYLE, ex: WINDOW_EX_STYLE, at: (i32, i32, i32, i32), private: bool, hook: Option<Hook>, draw: impl Fn(&mut Ui) + 'static) -> Option<Rc<Self>> {
         register();
-        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), grab: Default::default(), finger: Default::default(), frames: Cell::new(false), wants: Cell::new(false), tick: Default::default() });
+        let s = Rc::new_cyclic(|me| Self { me: me.clone(), hwnd: Cell::new(HWND::default()), private, draw: Box::new(draw), hook: RefCell::new(hook), st: Default::default(), canvas: Default::default(), parts: Default::default(), canvases: Default::default(), extent: Cell::new(None), raised: Cell::new(false), changed: Default::default(), wheel: Default::default(), drag: Default::default(), grab: Default::default(), finger: Default::default(), pressed: Cell::new(0.0), frames: Cell::new(false), wants: Cell::new(false), tick: Default::default() });
         let h = unsafe { CreateWindowExW(ex, CLASS, &HSTRING::from(title), style, at.0, at.1, at.2, at.3, parent, None, None, Some(Rc::into_raw(s.clone()).cast())) }; // the window owns this reference until it's destroyed
         h.is_ok().then_some(s)
     }
@@ -92,8 +94,10 @@ impl Surface {
     pub fn el(&self, id: &str) -> Option<El> { self.st.borrow().els.iter().find(|e| e.id == id).cloned() }
     pub fn focused(&self) -> Option<String> { self.st.borrow().focus.clone() }
     /// Shows the pointer that suits what's under the mouse.
-    fn point_with(&self) { let e = self.hot().and_then(|i| self.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if !e.arrow && !e.off && (e.hand || self.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; unsafe { if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } } }
+    fn point_with(&self) { let e = self.hot().and_then(|i| self.el(&i)); let c = match e { Some(e) if e.text_cursor => IDC_IBEAM, Some(e) if e.sideways => IDC_SIZEWE, Some(e) if !e.arrow && !e.off && (e.hand || self.finger.get() && e.click.is_some()) => IDC_HAND, _ => IDC_ARROW }; unsafe { if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } } }
     pub fn hot(&self) -> Option<String> { self.st.borrow().hot.clone() }
+    /// Treats a control as the one being held down, or lets go of it. For a tab that has moved to another window with the button still down.
+    pub fn hold(&self, id: Option<String>) { self.st.borrow_mut().down = id }
     pub fn wanted(&self) -> Option<(f32, f32)> { self.st.borrow().want }
     /// Screen pixels of a box in our units.
     pub fn to_screen(&self, r: Rect) -> RECT {
@@ -109,10 +113,15 @@ impl Surface {
         let high = self.extent.get().map_or(r.bottom, |e| ((e * k).round() as i32).min(r.bottom)); if r.right <= 0 || high <= 0 { return }
         let (anims, hot, down, focus) = { let mut s = self.st.borrow_mut(); (std::mem::take(&mut s.anims), s.hot.clone(), s.down.clone(), if s.ring { s.focus.clone() } else { None }) };
         let p = theme::palette(self.private); let motion = motion(); let Ok(mut canvas) = self.canvas.try_borrow_mut() else { return };
-        let out = canvas.frame(r.right, high, (k * 96.0).round() as u32, if self.raised.get() { p.raised } else { p.surface }, |pen| {
-            let mut ui = Ui { pen, p, w, h: full, scale: k, els: vec![], anims, hot, down, focus, motion, moving: false, want: None, clip: None }; (self.draw)(&mut ui); (ui.els, ui.anims, ui.moving, ui.want)
+        let (dpi, back) = ((k * 96.0).round() as u32, if self.raised.get() { p.raised } else { p.surface }); let out = canvas.frame(r.right, high, dpi, back, |pen| {
+            let mut ui = Ui { part: 0, pen, p, w, h: full, scale: k, els: vec![], anims, hot: hot.clone(), down: down.clone(), focus: focus.clone(), motion, moving: false, want: None, clip: vec![] }; (self.draw)(&mut ui); (ui.els, ui.anims, ui.moving, ui.want)
         });
-        let Some((els, anims, moving, want)) = out else { return }; drop(canvas);
+        let Some((mut els, mut anims, mut moving, want)) = out else { return }; drop(canvas);
+        let parts = self.parts.borrow().clone(); let Ok(mut more) = self.canvases.try_borrow_mut() else { return }; more.resize_with(parts.len(), Canvas::default);
+        for (n, (c, a)) in more.iter_mut().zip(&parts).enumerate() {
+            let q = pixels(*a, k); let kept = std::mem::take(&mut anims);
+            if let Some((e, a, m)) = c.frame_at((q.left as f32 / k, q.top as f32 / k), q.right - q.left, q.bottom - q.top, dpi, back, |pen| { let mut ui = Ui { part: n + 1, pen, p, w, h: full, scale: k, els: vec![], anims: kept, hot: hot.clone(), down: down.clone(), focus: focus.clone(), motion, moving: false, want: None, clip: vec![] }; (self.draw)(&mut ui); (ui.els, ui.anims, ui.moving) }) { els.extend(e); anims = a; moving |= m }
+        } drop(more);
         let changed = { let mut s = self.st.borrow_mut(); let changed = s.els.len() != els.len() || s.els.iter().zip(&els).any(|(a, b)| a.id != b.id); s.els = els; s.anims = anims; let grew = want.is_some() && want != s.want; s.want = want; (changed, grew) };
         if changed.0 { uia::structure_changed(self) }
         if changed.1 && let (Some(f), Some((w, h))) = (self.changed.borrow().clone(), want) { exec::post(move || f(w, h)) }
@@ -121,7 +130,7 @@ impl Surface {
     pub fn next_frame(&self) { if !self.frames.replace(true) { clock::next(self.hwnd.get()) } }
     fn paint(&self) { unsafe {
         let h = self.hwnd.get(); self.render(); let mut ps = PAINTSTRUCT::default(); let dc = BeginPaint(h, &mut ps); self.canvas.borrow().paint(dc);
-        if let Some(e) = self.extent.get() { let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); r.top = (e * self.scale()).round() as i32; if r.top < r.bottom { let b = CreateSolidBrush(COLORREF(theme::palette(self.private).surface.colorref())); FillRect(dc, &r, b); let _ = DeleteObject(b.into()); } }
+        if let Some(e) = self.extent.get() { let mut r = RECT::default(); let _ = GetClientRect(h, &mut r); r.top = (e * self.scale()).round() as i32; for (c, a) in self.canvases.borrow().iter().zip(self.parts.borrow().iter()) { let q = pixels(*a, self.scale()); c.paint_at(dc, q.left, q.top); ExcludeClipRect(dc, q.left, q.top, q.right, q.bottom); } if r.top < r.bottom { let b = CreateSolidBrush(COLORREF(theme::palette(self.private).surface.colorref())); FillRect(dc, &r, b); let _ = DeleteObject(b.into()); } }
         let _ = EndPaint(h, &ps);
     } }
 
@@ -147,6 +156,7 @@ impl Surface {
             WM_MOUSELEAVE if cfg!(debug_assertions) && std::env::var_os("STARZLINE_TEST_HOVER").is_some() => {}
             WM_MOUSELEAVE => { self.st.borrow_mut().tracking = false; self.set_hot(None) }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                self.pressed.set(y);
                 popup::hide_tip(); popup::pressed_in(h); let e = self.hit(x, y); if e.as_ref().is_some_and(|e| e.since.is_some_and(|t| t.elapsed() < TOO_SOON)) { return Some(LRESULT(0)) } { let mut s = self.st.borrow_mut(); if let Some(t) = s.tip.take() { t.cancel() } s.ring = false; s.down = e.as_ref().filter(|e| !e.off).map(|e| e.id.clone()) } self.redraw(); let g = self.grab.borrow().clone(); if g.is_some() || e.as_ref().is_some_and(|e| !e.off) { unsafe { SetCapture(h); } } if let Some(f) = g { f(x, y, m == WM_LBUTTONDBLCLK) }
                 if let Some(e) = e.filter(|e| !e.off) { if m == WM_LBUTTONDBLCLK && let Some(f) = &e.double { f(); return Some(LRESULT(0)) } if let Some(f) = &e.press { f(x - e.rect.x) } }
             }
@@ -190,7 +200,7 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
     if let Some(r) = s.mouse(m, w, l) { return r }
     match m {
         WM_PAINT => { s.paint(); LRESULT(0) }
-        WM_PRINTCLIENT => { s.render(); s.canvas.borrow().paint(HDC(w.0 as *mut _)); LRESULT(0) }
+        WM_PRINTCLIENT => { s.render(); s.canvas.borrow().paint(HDC(w.0 as *mut _)); for (c, a) in s.canvases.borrow().iter().zip(s.parts.borrow().iter()) { let q = pixels(*a, s.scale()); c.paint_at(HDC(w.0 as *mut _), q.left, q.top) } LRESULT(0) }
         WM_ERASEBKGND => LRESULT(1),
         WM_SIZE => { s.redraw(); LRESULT(0) }
         clock::FRAME => { s.frames.set(false); let f = s.tick.borrow().clone(); if let Some(f) = f { if f() { s.next_frame() } else { *s.tick.borrow_mut() = None } } if s.wants.replace(false) && s.alive() { s.redraw(); let _ = UpdateWindow(h); } LRESULT(0) }
@@ -204,7 +214,7 @@ fn handle(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe {
 } }
 
 /// What a drawing routine works with.
-pub struct Ui<'a> { pub pen: &'a Pen, pub p: Palette, pub w: f32, pub h: f32, pub scale: f32, els: Vec<El>, anims: HashMap<String, Anim>, hot: Option<String>, down: Option<String>, focus: Option<String>, motion: bool, moving: bool, want: Option<(f32, f32)>, clip: Option<Rect> }
+pub struct Ui<'a> { /** 0 for the top of the window, then one for each of the other areas. */ pub part: usize, pub pen: &'a Pen, pub p: Palette, pub w: f32, pub h: f32, pub scale: f32, els: Vec<El>, anims: HashMap<String, Anim>, hot: Option<String>, down: Option<String>, focus: Option<String>, motion: bool, moving: bool, want: Option<(f32, f32)>, clip: Vec<Rect> }
 impl Ui<'_> {
     pub fn is_hot(&self, id: &str) -> bool { self.hot.as_deref() == Some(id) }
     /// The control under the pointer, if any.
@@ -226,12 +236,12 @@ impl Ui<'_> {
     pub fn can_move(&self) -> bool { self.motion }
 
     /// Controls outside the clip can't be clicked, and neither can their hidden parts.
-    pub fn clip(&mut self, r: Rect) { self.pen.clip(r); self.clip = Some(r) }
-    pub fn unclip(&mut self) { self.pen.unclip(); self.clip = None }
+    pub fn clip(&mut self, r: Rect) { self.pen.clip(r); let r = self.clip.last().map_or(r, |c| { let (x, y) = (r.x.max(c.x), r.y.max(c.y)); Rect::new(x, y, r.right().min(c.right()) - x, r.bottom().min(c.bottom()) - y) }); self.clip.push(r) }
+    pub fn unclip(&mut self) { self.pen.unclip(); self.clip.pop(); }
     pub fn count(&self) -> usize { self.els.len() }
     pub fn sort_from<K: Ord>(&mut self, from: usize, mut key: impl FnMut(&str) -> K) { self.els[from..].sort_by_key(|e| key(&e.id)) }
     pub fn add(&mut self, mut e: El) {
-        if let Some(c) = self.clip { let (x, y) = (e.rect.x.max(c.x), e.rect.y.max(c.y)); let r = Rect::new(x, y, e.rect.right().min(c.right()) - x, e.rect.bottom().min(c.bottom()) - y); if r.w <= 0.0 || r.h <= 0.0 { return } e.rect = r }
+        if let Some(c) = self.clip.last().copied() { let (x, y) = (e.rect.x.max(c.x), e.rect.y.max(c.y)); let r = Rect::new(x, y, e.rect.right().min(c.right()) - x, e.rect.bottom().min(c.bottom()) - y); if r.w <= 0.0 || r.h <= 0.0 { return } e.rect = r }
         if !e.say.is_empty() { e.name = std::mem::take(&mut e.say) }
         if e.id.is_empty() { e.id = format!("{:?}#{}", e.role, self.els.len()) }
         if self.els.iter().any(|x| x.id == e.id) { e.id = format!("{}#{}", e.id, self.els.len()) } self.els.push(e) // two of the same name would send a screen reader round in circles

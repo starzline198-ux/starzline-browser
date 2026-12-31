@@ -1,4 +1,4 @@
-// Makes import fixtures: a real Chrome profile (Chrome itself writes the history) and a Firefox places database. Usage: node fixtures.mjs <empty folder>
+// Makes import fixtures: a real Chrome profile (Chrome itself writes the history) and a Firefox places database. Usage: node fixtures.mjs <empty folder, full path>
 import { spawn } from "node:child_process"; import { createServer } from "node:http"; import { mkdirSync, writeFileSync, existsSync } from "node:fs"; import { join } from "node:path"; import { DatabaseSync } from "node:sqlite";
 const root = process.argv[2], user = join(root, "local/Google/Chrome/User Data"), def = join(user, "Default"); mkdirSync(def, { recursive: true });
 const u = (name, url) => ({ type: "url", name, url, id: String(Math.random()).slice(2, 8), guid: crypto.randomUUID() }), f = (name, children) => ({ type: "folder", name, children, id: String(Math.random()).slice(2, 8), guid: crypto.randomUUID() });

@@ -5,14 +5,14 @@ use super::menus::{self, Item, item, line};
 use super::popup::{self, Kind, Place, Popup};
 use super::surface::{El, Ui, act};
 use super::window::Window;
-use crate::core::{passwords, accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, fileicon, omnibox, settings, shell};
+use crate::core::{passwords, accounts, bookmarks, commands::keys_for, downloads::{self, Item as Download}, fileicon, omnibox, settings, shell, unlock};
 use crate::engine::{com::{get, h, text}, env, shield, tab::{State, Tab}};
 use crate::{app, ask, exec};
 use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP};
 use windows::core::Interface;
 
 pub fn permission_name(k: COREWEBVIEW2_PERMISSION_KIND) -> &'static str {
@@ -47,6 +47,8 @@ fn brief(d: &Download) -> String {
 thread_local! { static OFFER: RefCell<Weak<Popup>> = const { RefCell::new(Weak::new()) }; }
 /// Takes away the saved sign-ins, if they're showing.
 pub fn drop_offer() { if let Some(p) = OFFER.take().upgrade() && p.is_open() { p.close() } }
+/// How much of the downloads list shows before it scrolls.
+const LIST: f32 = 330.0;
 impl Window {
     pub fn panel(self: &Rc<Self>, from: &str, place: Place, draw: impl Fn(&mut Ui, &Rc<Window>) + 'static) -> Option<Rc<Popup>> {
         popup::close_all(); let at = self.surface().el(from).map(|e| e.rect).unwrap_or(self.address.rect()); let me = Rc::downgrade(self); Popup::open(self.hwnd(), self.private, Kind::Panel, place, self.surface().to_screen(at), (self.hwnd(), from), move |ui| if let Some(w) = me.upgrade() { draw(ui, &w) })
@@ -55,15 +57,18 @@ impl Window {
     pub fn borrow_keys(self: &Rc<Self>, p: Option<Rc<Popup>>) { if let Some(p) = p { let was = self.web_focus.get(); self.take_focus(); let me = Rc::downgrade(self); p.on_closed(move || if was && let Some(w) = me.upgrade() && !w.address.focused() { exec::post(move || if input::focused().is_none() { w.focus_page() }) }) } }
 
     pub fn show_main_menu(self: &Rc<Self>) {
-        let c = |t: &str, icon: &'static str, id: &'static str| { let w = self.clone(); item(icon, t, &keys_for(id), move || w.run(id)) }; let page = |t: &str, icon: &'static str, p: &'static str| { let w = self.clone(); item(icon, t, "", move || w.open_internal(p)) }; let (w1, w2) = (self.clone(), self.clone());
-        let recent: Vec<Item> = self.closed.borrow().iter().rev().take(10).map(|(t, _)| { let (w, one) = (self.clone(), t.clone()); item("", if t.title.is_empty() { omnibox::display(&t.url) } else { t.title.clone() }, "", move || { w.open_saved(&one, None, true); }) }).collect(); let none = recent.is_empty();
+        let c = |t: &str, icon: &'static str, id: &'static str| { let w = self.clone(); item(icon, t, &keys_for(id), move || w.run(id)) }; let page = |t: &str, icon: &'static str, p: &'static str| { let w = self.clone(); item(icon, t, "", move || w.open_internal(p)) }; let (w1, w2, w3) = (self.clone(), self.clone(), self.clone()); let web = self.active().is_some_and(|t| omnibox::is_web_url(&t.address()));
+        let recent: Vec<Item> = self.recently_closed(10).into_iter().enumerate().map(|(i, g)| {
+            let w = self.clone(); let l = &g.what.tabs; let front = l.get(g.what.active.max(0) as usize).or(l.first()); let name = front.map_or_else(String::new, |t| if t.title.is_empty() { omnibox::display(&t.url) } else { t.title.clone() }); let (many, id) = (l.len() > 1, g.id);
+            item(if many { "app-window" } else { "" }, if many { format!("{} tabs: {name}", l.len()) } else { name }, &if i == 0 { keys_for("reopenTab") } else { String::new() }, move || w.bring_back(Some(id)))
+        }).collect(); let none = recent.is_empty();
         let w = self.clone(); let zoom = Item { text: "Zoom".into(), icon: "zoom-in", custom: Some(Rc::new(move |ui, r| {
             let now = w.zoom(); let p = ui.p; ui.line("Zoom", Rect::new(r.x, r.y, 90.0, r.h), font(13.0), p.text); let mut x = r.right() - 148.0; let mut b = |ui: &mut Ui, w2: f32, icon, name: &'static str, f: Rc<dyn Fn()>| { ui.icon_button(Rect::new(x, r.y + 3.0, w2, 26.0), icon, 14.0, p.text, act(name, name, move || f())); x += w2; };
             let z = |c: &'static str| { let w = w.clone(); Rc::new(move || w.run(c)) as Rc<dyn Fn()> }; b(ui, 30.0, "minus", "Zoom out", z("zoomOut")); let at = r.right() - 118.0; b(ui, 44.0, "", "Reset zoom", z("zoomReset")); ui.line_mid(&format!("{}%", (now * 100.0).round()), Rect::new(at, r.y, 44.0, r.h), font(13.0), p.text); b(ui, 30.0, "plus", "Zoom in", z("zoomIn"));
             let full = w.clone(); b(ui, 34.0, "maximize", "Full screen", Rc::new(move || { popup::close_all(); full.run("fullscreen") }));
         })), ..Default::default() };
         let items = vec![c("New tab", "plus", "newTab"), c("New window", "app-window", "newWindow"), c("New private window", "eye-off", "newPrivate"), line(), c("History", "clock", "history"), Item { text: "Recently closed".into(), icon: "history", sub: recent, off: none, ..Default::default() }, c("Bookmarks", "bookmark", "bookmarks"), c("Downloads", "download", "downloads"), page("Extensions", "puzzle", "extensions"), line(),
-            c("Memory manager", "gauge", "memory"), c("Suspend background tabs", "moon", "suspendOthers"), line(), zoom, item("search", "Find on page", "Ctrl+F", move || w1.find_on_page()), item("printer", "Print", "Ctrl+P", move || if let Some(v) = w2.active().and_then(|t| t.core()).and_then(|v| v.cast::<ICoreWebView2_16>().ok()) { let _ = unsafe { v.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) }; }), line(), page("Settings", "settings", "settings"), item("x", "Exit", "", app::quit)];
+            c(if self.active().is_some_and(|t| t.mate().is_some()) { "End split view" } else { "Split view" }, "columns-2", "split"), c("Memory manager", "gauge", "memory"), c("Suspend background tabs", "moon", "suspendOthers"), line(), zoom, item("search", "Find on page", "Ctrl+F", move || w1.find_on_page()), item("smartphone", "Send to your phone", "", move || if let Some(t) = w3.active() { w3.show_phone(&t.address()) }).off_if(!web), item("printer", "Print", "Ctrl+P", move || if let Some(v) = w2.active().and_then(|t| t.core()).and_then(|v| v.cast::<ICoreWebView2_16>().ok()) { let _ = unsafe { v.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) }; }), line(), page("Settings", "settings", "settings"), item("x", "Exit", "", app::quit)];
         let Some(e) = self.surface().el("menu") else { return }; popup::close_all(); let p = menus::show(self.hwnd(), self.private, Place::Right, self.surface().to_screen(e.rect), (self.hwnd(), "menu"), items); self.borrow_keys(p)
     }
     pub fn zoom(&self) -> f64 { self.active().map_or(1.0, |t| crate::core::zoom::of(&t.address(), t.private)) }
@@ -74,16 +79,24 @@ impl Window {
     pub fn tab_menu(self: &Rc<Self>, t: &Rc<Tab>) -> Vec<Item> {
         let all = self.tabs.borrow().clone(); let i = all.iter().position(|x| x.id == t.id).unwrap_or(0); let url = t.address(); let web = omnibox::is_web_url(&url); let host = omnibox::host_of(&url); let kept = settings::cur().never_suspend.contains(&host); let (pinned, muted) = (t.pinned.get(), t.muted.get());
         let d = |icon, text: &str, keys: &str, f: fn(&Rc<Window>, &Rc<Tab>)| { let (w, t) = (self.clone(), t.clone()); item(icon, text, keys, move || f(&w, &t)) }; let many = |text: &str, l: Vec<Rc<Tab>>| { let w = self.clone(); let none = l.is_empty(); item("", text, "", move || for t in &l { if !t.pinned.get() { w.close_tab(t, false) } }).off_if(none) };
-        let w = self.clone(); let mut l = vec![item("plus", "New tab", "", move || { w.open_at("starzline://newtab/", i + 1); w.address.focus_all() }), d("rotate-cw", "Reload", "", |_, t| t.reload(false)), d("copy", "Duplicate", "", |w, t| { let mut s = t.save(); s.pinned = false; let i = w.index(t); w.open_saved(&s, Some(i + 1), true); }),
-            d(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, "", |w, t| w.toggle_pin(t)), d(if muted { "volume-2" } else { "volume-x" }, if muted { "Unmute" } else { "Mute" }, "", |w, t| w.toggle_mute(t)), line(), d("moon", "Suspend tab", "", |w, t| w.suspend_tab(t)).off_if(!t.awake())];
+        let w = self.clone(); let mut l = vec![item("plus", "New tab", "", { let t = t.clone(); move || { let g = t.group.borrow().clone(); w.open_at("starzline://newtab/", i + 1, g.as_ref()); w.address.focus_all() } }), d("rotate-cw", "Reload", "", |_, t| t.reload(false)), d("app-window", "Move to new window", "", |w, t| w.move_out(t)).off_if(all.len() < 2), d("copy", "Duplicate", "", |w, t| { let mut s = t.save(); s.pinned = false; let i = w.index(t); w.open_saved(&s, Some(i + 1), true); }),
+            d(if pinned { "pin-off" } else { "pin" }, if pinned { "Unpin" } else { "Pin" }, "", |w, t| w.toggle_pin(t)), d(if muted { "volume-2" } else { "volume-x" }, if muted { "Unmute" } else { "Mute" }, "", |w, t| w.toggle_mute(t))];
+        l.extend(self.group_items(t));
+        if t.mate().is_some() { l.extend([d("columns-2", "Swap sides", "", |w, t| w.swap_split(t)), d("", "End split view", "", |w, t| w.unsplit(t))]) } else if t.is_active() { l.push(d("columns-2", "Split view with a new tab", &keys_for("split"), |w, _| w.toggle_split())) } else { l.push(d("columns-2", "Show beside the open tab", "", |w, t| if let Some(a) = w.active() { w.split(&a, t) })) }
+        l.extend([line(), d("moon", "Suspend tab", "", |w, t| w.suspend_tab(t)).off_if(!t.awake())]);
         if web && !self.private { let w = self.clone(); l.push(item(if kept { "moon" } else { "sun" }, if kept { "Let this site be suspended" } else { "Never suspend this site" }, "", move || { { let mut s = settings::edit(); if kept { s.never_suspend.retain(|x| *x != host) } else { s.never_suspend.push(host.clone()) } } settings::touch("neverSuspend"); w.toast(&if kept { format!("{host} can be suspended again.") } else { format!("{host} will stay awake in the background.") }) })) }
-        l.extend([line(), d("x", "Close", &keys_for("closeTab"), |w, t| w.close_tab(t, false)), many("Close other tabs", all.iter().filter(|x| x.id != t.id).cloned().collect()), many("Close tabs to the right", all[(i + 1).min(all.len())..].to_vec()), d("", "Reopen closed tab", &keys_for("reopenTab"), |w, _| w.run("reopenTab")).off_if(self.closed.borrow().is_empty())]); l
+        if web { let free = unlock::on(&url, self.private); l.push(item("mouse-pointer-click", if free { "Let this site control copying" } else { "Always allow copy and right-click" }, "", { let (w, t) = (self.clone(), t.clone()); move || w.free_copying(&t, !free) })) }
+        l.extend([line(), d("x", "Close", &keys_for("closeTab"), |w, t| w.close_tab(t, false)), many("Close other tabs", all.iter().filter(|x| x.id != t.id).cloned().collect()), many(if settings::cur().tab_place == "side" { "Close tabs below" } else { "Close tabs to the right" }, all[(i + 1).min(all.len())..].to_vec()), { let last = self.recently_closed(1); d("", if last.iter().any(|g| g.at.is_none() && g.what.tabs.len() > 1) { "Reopen closed window" } else if last.iter().any(|g| g.what.tabs.len() > 1) { "Reopen closed group" } else { "Reopen closed tab" }, &keys_for("reopenTab"), |w, _| w.run("reopenTab")).off_if(last.is_empty()) }]);
+        let top = settings::cur().tab_place != "side"; l.extend([line(), item("panel-left", if top { "Show tabs down the side" } else { "Show tabs across the top" }, "", move || { let _ = settings::set("tabPlace", if top { "side" } else { "top" }.into()); })]); l
     }
+
+    /// Lets a site stop people from copying and right-clicking, or not.
+    fn free_copying(self: &Rc<Self>, t: &Rc<Tab>, on: bool) { let u = t.address(); unlock::set(&u, self.private, on); let h = omnibox::short_host(&omnibox::host_of(&u)); self.toast(&if on { format!("Copying and right-clicking now always work on {h}.") } else { format!("{h} decides about copying and right-clicking again.") }) }
 
     // ---------- tab search ----------
     pub fn show_tab_search(self: &Rc<Self>) {
         let me: Rc<RefCell<Option<Rc<Edit>>>> = Default::default(); let scroll = Rc::new(Cell::new(0f32)); let found = |w: &Window, q: &str| { let q = q.trim().to_lowercase(); let mut l: Vec<_> = w.tabs.borrow().iter().filter(|t| format!("{} {}", t.display_title(), t.address()).to_lowercase().contains(&q)).cloned().collect(); l.sort_by_key(|t| std::cmp::Reverse(t.last_active.get())); l }; let (b, s) = (me.clone(), scroll.clone());
-        let Some(p) = self.panel("search", Place::Right, move |ui, w| {
+        let Some(p) = self.panel("search", if self.side().is_some() { Place::Left } else { Place::Right }, move |ui, w| {
             let Some(b) = b.borrow().clone() else { return ui.want(376.0, 100.0) }; let wide = 376.0; let list = found(w, &b.text()); let full = list.len() as f32 * 46.0; let show = full.clamp(38.0, 420.0); ui.want(wide, show + 60.0); s.set(s.get().clamp(0.0, (full - show).max(0.0))); let p = ui.p; input::boxed(ui, &b, "searchbox", "Search open tabs", Rect::new(10.0, 10.0, wide - 20.0, 34.0));
             if list.is_empty() { ui.para("No open tabs match that.", 18.0, 56.0, wide - 36.0, font(12.5), p.text2); } let area = Rect::new(8.0, 52.0, wide - 16.0, show); ui.clip(area); let mut y = 52.0 - s.get();
             for t in list {
@@ -104,6 +117,7 @@ impl Window {
             let (on, off) = { let s = settings::cur(); (s.shield, s.shield_off.contains(&host)) }; let (t1, h1) = (t.clone(), host.clone());
             rows.borrow_mut().push(("shield", format!("Shield: {}", if !on { "off everywhere" } else if off { "off for this site" } else if !shield::working() { "couldn't start" } else { "blocking ads and trackers" }), if !on { "" } else if off { "Turn on" } else { "Turn off" }, Rc::new(move || { popup::close_all(); { let mut s = settings::edit(); if off { s.shield_off.retain(|x| *x != h1) } else { s.shield_off.push(h1.clone()) } } settings::touch("shieldOff"); let t = t1.clone(); exec::after(900, move || t.reload(false)); })))
         }
+        { let free = unlock::on(&url, self.private); let (w1, t1) = (self.clone(), t.clone()); rows.borrow_mut().push(("mouse-pointer-click", if free { "Copy and right-click: always".into() } else { "Copy and right-click: site decides".into() }, if free { "Undo" } else { "Always allow" }, Rc::new(move || { popup::close_all(); w1.free_copying(&t1, !free) }))) }
         let (r, name) = (rows.clone(), omnibox::short_host(&host)); let Some(p) = self.panel("site", Place::Left, move |ui, _| {
             let wide = 346.0; let p = ui.p; ui.line(&name, Rect::new(16.0, 14.0, wide - 32.0, 20.0), font(14.0).bold(), p.text); ui.note(&name, Rect::new(16.0, 14.0, wide - 32.0, 20.0)); let mut y = 44.0; ui.pen.icon(if secure { "lock" } else { "triangle-alert" }, Rect::new(16.0, y, 16.0, 18.0), 16.0, if secure { p.accent_text } else { p.danger });
             y += ui.para(if secure { "Connection is secure" } else if bad { "Certificate problem" } else { "Connection is not secure" }, 42.0, y, wide - 58.0, font(13.0), p.text) + 2.0; y += ui.para(if secure { "What you send to this site is encrypted on the way." } else if bad { "This site couldn't prove who it is. Don't enter passwords or card numbers." } else { "Others on the network could read what you send. Don't enter passwords or card numbers." }, 42.0, y, wide - 58.0, font(12.0), p.text2) + 12.0;
@@ -181,11 +195,16 @@ impl Window {
     // ---------- downloads ----------
     pub fn show_downloads(self: &Rc<Self>) {
         if self.minimized() || self.full() { return } let there: RefCell<HashMap<String, bool>> = Default::default(); let began = std::time::Instant::now(); let placed: RefCell<(Vec<String>, std::time::Instant)> = RefCell::new((vec![], began));
+        // how far down the list is, how much of it shows, and how long it is
+        let scroll = Rc::new(Cell::new(0f32)); let span = Rc::new(Cell::new((0f32, 0f32))); let (sc, sp) = (scroll.clone(), span.clone()); let tall: RefCell<HashMap<String, f32>> = Default::default();
         let Some(p) = self.panel("downloads", Place::Right, move |ui, w| {
             let wide = 330.0; let p = ui.p; let head = Rect::new(20.0, 14.0, 250.0, 28.0); ui.line("Recent download history", head, font(15.5).bold(), p.text); ui.note("Recent download history", head); ui.icon_button(Rect::new(wide - 46.0, 13.0, 30.0, 30.0), "x", 17.0, p.text, El { tip: "Close".into(), ..act("shut", "Close downloads", popup::close_all) });
-            let mut y = 52.0; let some: Vec<_> = downloads::all().into_iter().filter(|d| d.private == w.private).take(5).collect(); if some.is_empty() { y += ui.para("Files you download will show up here.", 20.0, y, wide - 40.0, font(13.0), p.text2) + 14.0 }
+            let mut y = 52.0; let some: Vec<_> = downloads::all().into_iter().filter(|d| d.private == w.private).take(300).collect(); if some.is_empty() { y += ui.para("Files you download will show up here.", 20.0, y, wide - 40.0, font(13.0), p.text2) + 14.0 }
             let since = { let ids: Vec<_> = some.iter().map(|d| format!("{} {}", d.id, d.state)).collect(); let mut l = placed.borrow_mut(); if l.0 != ids { *l = (ids, std::time::Instant::now()) } Some(l.1) }; // rows that have just moved can't be pressed by mistake
+            let height = |d: &Download| { let run = d.running(); let k = format!("{}{run}", d.id); if let Some(h) = tall.borrow().get(&k) { return *h } let h = if run { 62.0 } else { layout(&d.name(), font(13.5).bold().line(20.0), wide - 78.0, true, Align::Left).size().1.min(40.0) + 32.0 }; tall.borrow_mut().insert(k, h); h };
+            let full: f32 = some.iter().map(height).sum(); let show = full.min(LIST); sc.set(sc.get().clamp(0.0, full - show)); sp.set((show, full)); let view = Rect::new(0.0, y, wide, show); let end = y + show; let at = ui.glide("scrolled", sc.get(), 170.0); y -= at; if show > 0.0 { ui.clip(view) }
             for d in some {
+                let h = height(&d); if y + h <= view.y || y >= view.bottom() { y += h; continue }
                 let (id, run, done, name) = (&d.id, d.running(), d.state == "done", d.name()); let here = !done || *there.borrow_mut().entry(id.clone()).or_insert_with(|| std::path::Path::new(&d.path).exists());
                 // the row stays lit while the pointer is on its buttons, so nothing flickers on the way across
                 let near = !ui.hot().is_empty() && ui.hot().ends_with(id.as_str()) || ui.focus().ends_with(id.as_str()); let k = ui.glide(&format!("row{id}"), if near { 1.0 } else { 0.0 }, 120.0);
@@ -203,13 +222,20 @@ impl Window {
                 let shown = if run { 1.0 } else { k }; let mut x = wide - side; if !run && k > 0.0 { let b = Rect::new(x - 6.0, r.y, side + 6.0, r.h); ui.pen.fill(b, 0.0, p.raised.fade(k)); ui.pen.fill(b, 0.0, p.hover.fade(k)) }
                 for (icon, what, a) in acts { let i = id.clone(); let go = if a == "launch" { "open" } else { a }; ui.icon_button(Rect::new(x, r.y + 4.0, 31.0, 31.0), icon, 17.0, p.text.fade(shown), El { tip: what.into(), since, ..act(format!("{a}{id}"), what, move || downloads::act(&i, go)) }); x += 34.0 }
             }
+            if show > 0.0 { ui.unclip(); y = end } if full > show + 0.5 {
+                let h = (show * show / full).max(28.0); let k = ui.glide("bar", if ui.hot() == "bar" { 1.0 } else { 0.0 }, 130.0); let top = view.y + (show - h) * at / (full - show); ui.pen.fill(Rect::new(wide - 6.0 - k, top + 2.0, 4.0 + k, h - 4.0), 2.5, p.text2.fade(0.35 + 0.35 * k)); ui.add(El { id: "bar".into(), rect: Rect::new(wide - 10.0, top, 10.0, h), name: "Scroll".into(), arrow: true, press: Some(Rc::new(|_| {})), ..Default::default() });
+            }
             let r = Rect::new(0.0, y + 4.0, wide, 44.0); let w1 = w.clone(); let k = ui.glide("rowall", if ui.hot() == "all" { 1.0 } else { 0.0 }, 120.0); if k > 0.0 { ui.pen.fill(r, 0.0, p.hover.fade(k)) } if ui.focus() == "all" { ui.pen.outline(r.inset(2.0), 8.0, 2.0, p.accent) } ui.add(El { rect: r, focusable: true, ..act("all", "Full download history", move || { popup::close_all(); w1.open_internal("downloads") }) }); ui.line("Full download history", Rect::new(20.0, r.y, 240.0, r.h), font(13.5).bold(), p.text); ui.pen.icon("external-link", Rect::new(wide - 40.0, r.y, 20.0, r.h), 17.0, p.text2); ui.want(wide, y + 54.0)
         }) else { return }; let me = Rc::downgrade(self); p.on_closed(move || if let Some(w) = me.upgrade() { w.downloads_panel.borrow_mut().take(); }); *self.downloads_panel.borrow_mut() = Some(p.clone());
         p.surface.finger.set(true);
         // pressing on a finished file and moving away takes the file along
-        let held: Rc<RefCell<Option<(String, f32, f32)>>> = Default::default(); let (h1, s1) = (held.clone(), Rc::downgrade(&p.surface)); *p.surface.grab.borrow_mut() = Some(Rc::new(move |x, y, _| { let id = s1.upgrade().and_then(|s| s.hit(x, y)).and_then(|e| e.id.strip_prefix("open").map(String::from)); *h1.borrow_mut() = id.map(|i| (i, x, y)) }));
+        let q = Rc::downgrade(&p); let to = { let (sc, sp) = (scroll.clone(), span.clone()); move |v: f32| { let (show, full) = sp.get(); sc.set(v.clamp(0.0, (full - show).max(0.0))); if let Some(p) = q.upgrade() { p.redraw() } } };
+        let (sc, t1) = (scroll.clone(), to.clone()); *p.surface.wheel.borrow_mut() = Some(Rc::new(move |_, d| t1(sc.get() - d * 90.0)));
+        let (sc, sp, t1) = (scroll.clone(), span.clone(), to.clone()); *p.keys.borrow_mut() = Some(Rc::new(move |k| { let (show, full) = sp.get(); if full <= show { return false } let page = show - 40.0; match VIRTUAL_KEY(k) { VK_DOWN => t1(sc.get() + 60.0), VK_UP => t1(sc.get() - 60.0), VK_NEXT => t1(sc.get() + page), VK_PRIOR => t1(sc.get() - page), VK_HOME => t1(0.0), VK_END => t1(f32::MAX), _ => return false } true }));
+        let bar: Rc<Cell<Option<(f32, f32)>>> = Default::default(); let (b1, sc) = (bar.clone(), scroll.clone());
+        let held: Rc<RefCell<Option<(String, f32, f32)>>> = Default::default(); let (h1, s1) = (held.clone(), Rc::downgrade(&p.surface)); *p.surface.grab.borrow_mut() = Some(Rc::new(move |x, y, _| { let id = s1.upgrade().and_then(|s| s.hit(x, y)).map(|e| e.id); b1.set((id.as_deref() == Some("bar")).then(|| (y, sc.get()))); let id = id.and_then(|i| i.strip_prefix("open").map(String::from)); *h1.borrow_mut() = id.map(|i| (i, x, y)) }));
         let p1 = Rc::downgrade(&p); *p.surface.drag.borrow_mut() = Some(Rc::new(move |x, y, done| {
-            if done { held.borrow_mut().take(); return } let far = held.borrow().as_ref().is_some_and(|h| (h.1 - x).abs() + (h.2 - y).abs() > 6.0); if !far { return } let Some((id, ..)) = held.borrow_mut().take() else { return }; let (Some(p), Some(d)) = (p1.upgrade(), downloads::find(&id)) else { return };
+            if done { held.borrow_mut().take(); bar.set(None); return } if let Some((from, was)) = bar.get() { let (show, full) = span.get(); let h = (show * show / full.max(1.0)).max(28.0); return to(was + (y - from) * (full - show) / (show - h).max(1.0)) } let far = held.borrow().as_ref().is_some_and(|h| (h.1 - x).abs() + (h.2 - y).abs() > 6.0); if !far { return } let Some((id, ..)) = held.borrow_mut().take() else { return }; let (Some(p), Some(d)) = (p1.upgrade(), downloads::find(&id)) else { return };
             exec::post(move || { popup::hide_tip(); p.holds.set(true); let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() }; shell::drag_file(p.surface.hwnd(), &d.path); p.holds.set(false); p.surface.set_hot(None); p.redraw() })
         })); p.show()
     }

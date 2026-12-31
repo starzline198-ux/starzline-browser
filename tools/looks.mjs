@@ -1,0 +1,10 @@
+// Pictures of tab groups, tabs down the side and split view, taken on a hidden desktop. node tools/looks.mjs <folder> [dark|light]
+import { mkdirSync } from "node:fs"; import { join, resolve } from "node:path"; import { Browser, site, sleep, until } from "../tests/e2e/harness.mjs";
+const [, , out, theme = "dark"] = process.argv; mkdirSync(out, { recursive: true }); const s = await site(), b = await new Browser().start([s.url("/icon-png")], { settings: { theme, window: [40, 20, 1180, 640, 0] } });
+const snap = async n => { await sleep(700); await b.shot(resolve(join(out, `${theme}-${n}.png`))); }, menu = async (t, ...l) => { await b.ui("right", { name: t }); for (const x of l) { await until(() => b.ui("has", { name: x }), x); await b.click(x); } };
+try {
+  for (const n of ["shop", "long", "icon-svg", "form", "two", "three"]) { b.open(s.url("/" + n)); await b.page("/" + n); } await sleep(600);
+  await menu("Lamp shop", "Add to new group"); await until(() => b.ui("has", { name: "Close group" }), "the panel"); await b.ui("set", { name: "Group name", text: "Shopping", panel: true }); await b.click("Green"); await snap("group-panel"); await b.ui("keys", { keys: "esc" }); await menu("Long page", "Add to group", "Shopping");
+  await menu("Form", "Add to group", "New group"); await until(() => b.ui("has", { name: "Close group" }), "the panel"); await b.click("Pink"); await b.ui("keys", { keys: "esc" }); await snap("groups"); await b.click("Shopping, 2 tabs, open"); await snap("folded"); await menu("Page two", "Show beside the open tab"); await snap("split");
+  await b.ui("right", { name: "Page two" }); await snap("tab-menu"); await until(() => b.ui("has", { name: "Show tabs down the side" }), "the menu"); await b.click("Show tabs down the side"); await snap("side-split"); await b.click("Shopping, 2 tabs, folded"); await b.ui("keys", { keys: "alt+shift+n" }); await snap("side"); await b.click("Show only icons"); await snap("side-slim");
+} catch (e) { console.log(e.message); await snap("error").catch(() => {}); } finally { console.log("log:", b.log()); await b.stop().catch(() => {}); b.clean(); s.close(); process.exit(0); }

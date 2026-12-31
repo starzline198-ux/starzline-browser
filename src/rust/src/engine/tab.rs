@@ -1,9 +1,9 @@
 //! One tab: its page, its place in history, and putting it to sleep without losing anything.
 use super::com::{get, h, text, yes};
 use super::{bridge, env, measure, menu, pages};
-use crate::core::{passwords, Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::{log, mark}, session::{self, NavEntry, SavedTab}, settings, zoom};
+use crate::core::{groups::Group, passwords, unlock, Res, accounts, commands, downloads, favicons::{self, Picture}, history, omnibox::{self, Resolved, host_of}, paths::{log, mark}, session::{self, NavEntry, SavedSplit, SavedTab}, settings, zoom};
 use crate::exec::{self, later, post, spawn, within};
-use crate::ui::{dialogs, theme, window::Window};
+use crate::ui::{dialogs, split::Split, theme, window::Window};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -39,11 +39,11 @@ pub struct Tab {
     pub id: u32,
     pub private: bool,
     me: Weak<Tab>,
-    win: Weak<Window>,
+    win: RefCell<Weak<Window>>,
     pub url: RefCell<String>,
     pub title: RefCell<String>,
     pub icon: RefCell<Option<Rc<Picture>>>, icon_from: RefCell<String>,
-    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, zoomed: Cell<f64>, pub opened_by_page: Cell<bool>, /** The tab this one was opened from. */ pub opener: Cell<u32>,
+    pub pinned: Cell<bool>, pub loading: Cell<bool>, pub audible: Cell<bool>, pub muted: Cell<bool>, zoomed: Cell<f64>, pub opened_by_page: Cell<bool>, /** The tab this one was opened from. */ pub opener: Cell<u32>, /** Never set on a pinned tab. */ pub group: RefCell<Option<Rc<Group>>>, /** The two halves it is one of. */ pub split: RefCell<Option<Rc<Split>>>,
     pub state: Cell<State>,
     pub last_active: Cell<Instant>,
     /// Private working set of this tab's own processes, measured right before it was suspended. 0 if not measured.
@@ -60,6 +60,8 @@ pub struct Tab {
     revived: Cell<Option<Instant>>, restore_scroll: Cell<f64>, last_scroll: Cell<f64>, dirty: Cell<bool>, /** Whether the page asks for a name or password that Starzline has. */ pub signin: Cell<bool>, round: Cell<u32>, guessed: RefCell<Option<String>>, internal_ok: Cell<bool>, /// One of our own pages is opening here.
     pub arriving: Cell<bool>, typed: Cell<bool>, closed: Cell<bool>,
     frames: RefCell<Vec<ICoreWebView2Frame>>,
+    /// The engine's name for the script that keeps copying and right-clicking working on chosen sites.
+    freeing: RefCell<Option<String>>,
 }
 
 /// Runs apart from the page's own scripts, so sites can't see or change it. It only remembers whether something was typed and not submitted.
@@ -83,14 +85,16 @@ impl Tab {
         thread_local! { static NEXT: Cell<u32> = const { Cell::new(1) }; }
         let id = NEXT.get(); NEXT.set(id + 1);
         Rc::new_cyclic(|me| Self {
-            id, private, me: me.clone(), win: Rc::downgrade(win), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false), opener: Cell::new(0),
+            id, private, me: me.clone(), win: RefCell::new(Rc::downgrade(win)), url: Default::default(), title: Default::default(), icon: Default::default(), icon_from: Default::default(), pinned: Cell::new(false), loading: Cell::new(false), audible: Cell::new(false), muted: Cell::new(false), zoomed: Cell::new(1.0), opened_by_page: Cell::new(false), opener: Cell::new(0), group: Default::default(), split: Default::default(),
             state: Cell::new(State::Suspended), last_active: Cell::new(Instant::now()), before: Cell::new(0), downloads: Cell::new(0), devices: Cell::new(false), prompts: Default::default(), controller: Default::default(), core: Default::default(),
             creating: Cell::new(false), waiting: Default::default(), watching: Cell::new(false), back: Default::default(), forward: Default::default(), live: Default::default(), live_index: Cell::new(0), reset_after_commit: Cell::new(false), revived: Cell::new(None), restore_scroll: Cell::new(0.0), last_scroll: Cell::new(0.0), dirty: Cell::new(false), signin: Cell::new(false), round: Cell::new(0),
-            guessed: Default::default(), internal_ok: Cell::new(false), arriving: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(),
+            guessed: Default::default(), internal_ok: Cell::new(false), arriving: Cell::new(false), typed: Cell::new(false), closed: Cell::new(false), frames: Default::default(), freeing: Default::default(),
         })
     }
     fn rc(&self) -> Rc<Tab> { self.me.upgrade().expect("a tab in use is alive") }
-    pub fn window(&self) -> Option<Rc<Window>> { self.win.upgrade() }
+    pub fn window(&self) -> Option<Rc<Window>> { self.win.borrow().upgrade() }
+    /// Belongs to another window from now on. The page carries on as it was, without loading again.
+    pub fn move_to(&self, w: &Rc<Window>) { *self.win.borrow_mut() = Rc::downgrade(w); if let Some(c) = self.controller() && let Err(e) = unsafe { c.SetParentWindow(w.hwnd()) } { log(format!("Moving a tab: {e}")) } }
     pub fn core(&self) -> Option<ICoreWebView2> { self.core.borrow().clone() }
     pub fn controller(&self) -> Option<ICoreWebView2Controller> { self.controller.borrow().clone() }
     pub fn awake(&self) -> bool { self.core.borrow().is_some() }
@@ -98,6 +102,13 @@ impl Tab {
     pub fn source(&self) -> String { self.core().map(|c| text(|p| unsafe { c.Source(p) })).unwrap_or_default() }
     fn heading(&self) -> String { self.core().map(|c| text(|p| unsafe { c.DocumentTitle(p) })).unwrap_or_default() }
     pub fn is_active(&self) -> bool { self.window().and_then(|w| w.active()).is_some_and(|t| t.id == self.id) }
+    /// The tab that's shown next to this one, whenever this one is shown.
+    pub fn mate(&self) -> Option<Rc<Tab>> { let s = self.split.borrow().clone()?; let (l, r) = (s.left.borrow().upgrade()?, s.right.borrow().upgrade()?); let o = if l.id == self.id { r } else { l }; (o.id != self.id && !o.closed.get() && Weak::ptr_eq(&self.win.borrow(), &o.win.borrow())).then_some(o) }
+    /// On the screen, which also goes for the other half of a split view.
+    pub fn is_shown(&self) -> bool { self.is_active() || self.mate().is_some_and(|m| m.is_active()) }
+    pub fn is_in(&self, g: &Rc<Group>) -> bool { self.group.borrow().as_ref().is_some_and(|x| Rc::ptr_eq(x, g)) }
+    /// In a group that only shows its name.
+    pub fn folded(&self) -> bool { self.group.borrow().as_ref().is_some_and(|g| g.folded.get()) }
     pub fn is_internal(&self) -> bool { self.url.borrow().starts_with("starzline://") }
     pub fn display_title(&self) -> String {
         let t = self.title.borrow(); if !t.trim().is_empty() { return t.clone() }
@@ -116,12 +127,16 @@ impl Tab {
         self.creating.set(true); let r = self.create(navigate).await; self.creating.set(false); drop(self.waiting.take()); r
     }
     async fn create(self: &Rc<Self>, navigate: bool) -> Res<Option<ICoreWebView2>> {
-        let Some(w) = self.window() else { return Ok(None) };
-        let (c, v) = env::controller(w.hwnd(), self.private, self.is_internal()).await.map_err(|e| e.message())?;
+        let Some(mut w) = self.window() else { return Ok(None) };
+        let (c, v) = loop { match env::controller(w.hwnd(), self.private, self.is_internal()).await {
+            Ok(x) => break x, Err(_) if self.closed.get() => return Ok(None), // closed before its page was ready, which is nothing to complain about
+            Err(e) => match self.window() { Some(n) if !Rc::ptr_eq(&n, &w) => w = n, _ => return Err(e.message()) } // the window it was in closed as it moved to another, so make it there
+        } };
         if self.closed.get() { let _ = unsafe { c.Close() }; return Ok(None) }
+        let w = match self.window() { Some(n) if !Rc::ptr_eq(&n, &w) => { unsafe { c.SetParentWindow(n.hwnd()) }.map_err(|e| e.message())?; n } _ => w }; // it may have moved while the page was being made
         *self.controller.borrow_mut() = Some(c.clone()); *self.core.borrow_mut() = Some(v.clone()); self.state.set(State::Live);
         if let Err(e) = self.attach(&c, &v) { log(format!("Setting up a tab: {e}")); self.drop_view(); self.state.set(State::Suspended); return Err(e.message()) }
-        let _ = unsafe { c.SetIsVisible(false) }; w.place_web_view(self); if self.is_active() { self.show() }
+        let _ = unsafe { c.SetIsVisible(false) }; w.place_web_view(self); if self.is_active() || self.is_shown() && w.shown().iter().any(|t| t.id == self.id) { self.show() }
         let me = self.clone(); let ready = async move { me.watch_typing().await };
         // the typing watch has to be in place before a website is; our own pages get it once they've loaded
         if self.is_internal() { spawn(ready) } else { within(1500, ready).await; } mark("typing watch in place");
@@ -159,7 +174,7 @@ impl Tab {
         on!(v8, add_IsMutedChanged, IsMutedChangedEventHandler, |t, _a| { if let Some(v) = t.core().and_then(|c| c.cast::<ICoreWebView2_8>().ok()) { t.muted.set(yes(|p| v.IsMuted(p))) } t.notify() });
         on!(v, add_NewWindowRequested, NewWindowRequestedEventHandler, |t, a| if let Some(a) = a { t.on_new_window(a) });
         on!(v, add_WindowCloseRequested, WindowCloseRequestedEventHandler, |t, _a| t.soon(|t| if let Some(w) = t.window() { w.close_tab(t, false) }));
-        on!(v, add_ContainsFullScreenElementChanged, ContainsFullScreenElementChangedEventHandler, |t, _a| if t.is_active() && let (Some(w), Some(c)) = (t.window(), t.core()) { w.page_fullscreen(yes(|p| c.ContainsFullScreenElement(p))) });
+        on!(v, add_ContainsFullScreenElementChanged, ContainsFullScreenElementChangedEventHandler, |t, _a| if t.is_shown() && let (Some(w), Some(c)) = (t.window(), t.core()) { if !t.is_active() { w.turn_to(&t) } w.page_fullscreen(yes(|p| c.ContainsFullScreenElement(p))) });
         on!(v4, add_DownloadStarting, DownloadStartingEventHandler, |t, a| if let Some(a) = a { t.on_download(a) });
         on!(v, add_PermissionRequested, PermissionRequestedEventHandler, |t, a| if let Some(a) = a { t.on_permission(a) });
         // the engine shows its own warning page; we only colour the address bar
@@ -176,7 +191,7 @@ impl Tab {
                 let _ = a.SetHandled(true); t.soon(move |t| if let Some(w) = t.window() { w.run(&cmd) })
             }
         });
-        on!(c, add_GotFocus, FocusChangedEventHandler, |t, _a| if let Some(w) = t.window() { w.web_got_focus() });
+        on!(c, add_GotFocus, FocusChangedEventHandler, |t, _a| if let Some(w) = t.window() { w.web_got_focus(); if !t.is_active() { t.soon(|t| if !t.is_active() && t.is_shown() && let Some(w) = t.window() { w.turn_to(t) }) } });
         on!(c, add_MoveFocusRequested, MoveFocusRequestedEventHandler, |t, a| if let Some(a) = a { let _ = a.SetHandled(true); let end = get(|p| a.Reason(p)) == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS; t.soon(move |t| if let Some(w) = t.window() { w.focus_chrome(end) }) });
         Ok(())
     } }
@@ -302,7 +317,7 @@ impl Tab {
     /// Why this tab must be left running, or None if it can be put to sleep. `manual` is when someone asked for it by hand.
     pub fn busy(&self, manual: bool) -> Option<&'static str> {
         if !self.awake() { return Some("Already suspended") }
-        if self.is_active() { return Some("You're looking at it") }
+        if self.is_shown() { return Some("You're looking at it") }
         if self.audible.get() && !self.muted.get() { return Some("Playing sound") }
         if self.downloads.get() > 0 { return Some("Downloading") }
         if self.devices.get() { return Some("Using your camera or microphone") }
@@ -331,6 +346,16 @@ impl Tab {
     }
     async fn watch_typing(&self) {
         if self.cdp("Page.enable", json!({})).await.is_ok() && self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": WATCH, "worldName": WORLD})).await.is_ok() { self.watching.set(true) }
+        self.free_copying().await
+    }
+    /// Has the next pages opened here keep copying and right-clicking working on the chosen sites. Nothing is added to pages when none are chosen.
+    async fn free_copying(&self) {
+        let old = self.freeing.take(); if let Some(id) = old { let _ = self.cdp("Page.removeScriptToEvaluateOnNewDocument", json!({"identifier": id})).await; }
+        let l = unlock::sites(self.private); if l.is_empty() { return } if let Ok(v) = self.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": unlock::script(&l), "worldName": WORLD})).await { *self.freeing.borrow_mut() = v["identifier"].as_str().map(str::to_string) }
+    }
+    /// The list of those sites changed. The page that's open follows without loading again, so nothing typed on it is lost.
+    pub fn copying_changed(&self) {
+        if !self.awake() { return } let me = self.rc(); spawn(async move { me.free_copying().await; if !me.is_internal() && me.state.get() == State::Live { let on = unlock::on(&me.source(), me.private); let _ = me.eval(unlock::now(on), 3000).await; } })
     }
     /// Notes the scroll position and whether there is unsent typing. False means "couldn't tell", which counts as busy.
     pub async fn capture(self: &Rc<Self>) -> bool {
@@ -346,7 +371,7 @@ impl Tab {
         if self.state.get() != State::Live || self.busy(false).is_some() || !self.capture().await || self.busy(false).is_some() { return false }
         let Some(c) = self.core() else { return false }; let (Ok(c3), Ok(c19)) = (c.cast::<ICoreWebView2_3>(), c.cast::<ICoreWebView2_19>()) else { return false };
         if !matches!(ask!(TrySuspendCompletedHandler, |cb| c3.TrySuspend(&cb)), Ok(true)) || !self.awake() { return false }
-        self.state.set(State::Frozen); if self.is_active() { self.show(); return false }
+        self.state.set(State::Frozen); if self.is_shown() { self.show(); return false }
         let _ = unsafe { c19.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW) }; self.notify(); true
     }
     /// Releases the page's process and keeps everything needed to bring it back.
@@ -362,7 +387,7 @@ impl Tab {
         self.live.borrow_mut().clear(); self.live_index.set(0); self.restore_scroll.set(self.last_scroll.get());
         self.drop_view(); self.state.set(to); self.loading.set(false); self.audible.set(false); self.notify(); session::changed();
     }
-    fn drop_view(&self) { self.core.take(); self.dirty.set(false); self.watching.set(false); self.frames.take(); if let Some(c) = self.controller.take() { let _ = unsafe { c.Close() }; } }
+    fn drop_view(&self) { self.core.take(); self.dirty.set(false); self.watching.set(false); self.frames.take(); self.freeing.take(); if let Some(c) = self.controller.take() { let _ = unsafe { c.Close() }; } }
     /// The engine died under us: keep the tab, drop the dead view.
     pub fn engine_lost(&self) { if self.controller.borrow().is_some() { self.release(State::Suspended) } }
     pub fn dispose(&self) { for p in self.prompts.take() { if let Some(f) = &p.dismissed { f() } } self.closed.set(true); self.drop_view() }
@@ -371,7 +396,7 @@ impl Tab {
 
     pub fn save(&self) -> SavedTab {
         let (all, i) = self.full_nav(); let from = i.saturating_sub(25);
-        SavedTab { url: self.address(), title: self.title.borrow().clone(), pinned: self.pinned.get(), muted: self.muted.get(), nav: all[from..].iter().take(50).cloned().collect(), index: (i - from) as i32, scroll: if self.state.get() == State::Suspended { self.restore_scroll.get() } else { self.last_scroll.get() } }
+        SavedTab { url: self.address(), title: self.title.borrow().clone(), pinned: self.pinned.get(), muted: self.muted.get(), nav: all[from..].iter().take(50).cloned().collect(), index: (i - from) as i32, scroll: if self.state.get() == State::Suspended { self.restore_scroll.get() } else { self.last_scroll.get() }, group: self.group.borrow().as_ref().map(|g| g.save()), split: self.mate().and(self.split.borrow().as_ref().map(|s| SavedSplit { id: s.id.clone(), right: s.is_right(self), share: s.share.get() as f64 })) }
     }
     pub fn restore(&self, t: &SavedTab) {
         *self.url.borrow_mut() = t.url.clone(); *self.title.borrow_mut() = t.title.clone(); self.pinned.set(t.pinned); self.muted.set(t.muted); self.restore_scroll.set(t.scroll); *self.icon.borrow_mut() = favicons::get(&t.url);
@@ -523,7 +548,7 @@ impl Tab {
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => self.soon(|t| if t.awake() {
                 t.last_scroll.set(0.0); t.release(State::Crashed); if !t.is_internal() || t.revived.replace(Some(Instant::now())).is_some_and(|w| w.elapsed().as_secs() < 60) { return }
                 // our own pages have nothing to lose, so they come straight back, once a minute at most
-                t.state.set(State::Suspended); if t.is_active() { let t = t.clone(); spawn(async move { if let Err(e) = t.ensure(true).await && let Some(w) = t.window() { w.engine_failed(e) } }) }
+                t.state.set(State::Suspended); if t.is_shown() { let t = t.clone(); spawn(async move { if let Err(e) = t.ensure(true).await && let Some(w) = t.window() { w.engine_failed(e) } }) }
             }),
             COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE if !self.prompts.borrow().iter().any(|p| p.icon == "clock") => {
                 let (a, b) = (self.me.clone(), self.me.clone());

@@ -44,6 +44,8 @@ A private window saves no history, cookies or passwords once it's closed. Files 
 
 An extension you add can see and send whatever its permissions allow. Starzline lists them in plain words before you add it.
 
+The popular ones on the Extensions page come from their makers' pages on GitHub. Starzline contacts GitHub when you press Add, and when you open that page with one of them already added, to see if there's a newer version. GitHub sees your internet address then.
+
 ## Starzline Files
 
 The file explorer sends nothing anywhere.

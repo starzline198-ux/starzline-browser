@@ -52,6 +52,11 @@ fn accents() -> [u32; 4] { let s = settings::cur(); ACCENTS.iter().find(|a| a.0 
 /// Accent, text on the accent, and accent used as text.
 fn accent_set(private: bool) -> (u32, u32, u32) { let a = accents(); if private { (0xC9B6FF, 0x141A2B, 0xC9B6FF) } else if is_dark() { (a[0], if look() == "blue" { 0x141A2B } else { 0x141414 }, a[0]) } else { (a[1], a[2], a[3]) } }
 pub fn accent_hex(private: bool) -> [String; 3] { let (a, b, c) = accent_set(private); [a, b, c].map(|v| format!("#{v:06X}")) }
+/// A tab group's colour, and the colour of words on it.
+pub fn group_colour(name: &str, dark: bool) -> (Color, Color) {
+    let (d, l) = match name { "blue" => (0x8AB4F8, 0x1A66D6), "red" => (0xF28B82, 0xC9301F), "yellow" => (0xFDD663, 0xF2B91D), "green" => (0x81C995, 0x1B7F38), "pink" => (0xFF8BCB, 0xC2187A), "purple" => (0xC58AF9, 0x8A31DB), "cyan" => (0x78D9EC, 0x00727A), "orange" => (0xFCAD70, 0xBF5A0B), _ => (0xB4B9C0, 0x5F6368) };
+    (Color::of(hex(if dark { d } else { l })), Color::of(hex(if dark || name == "yellow" { 0x141414 } else { 0xFFFFFF })))
+}
 pub fn page_background(private: bool) -> Rgb { hex(base(private)[1]) }
 
 pub fn palette(private: bool) -> Palette {

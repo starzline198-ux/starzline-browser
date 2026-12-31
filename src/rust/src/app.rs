@@ -1,5 +1,5 @@
 //! Starting up, the list of windows, and shutting down.
-use crate::core::{accounts, bookmarks, downloads, history, omnibox::resolve, paths::{self, log, mark}, session::{self, SavedWindow}, settings, wide};
+use crate::core::{accounts, bookmarks, downloads, history, omnibox::resolve, paths::{self, log, mark}, session::{self, Gone, SavedWindow}, settings, now, wide};
 use crate::engine::tab::{Prompt, Tab};
 use crate::ui::{popup, theme, window::Window};
 use crate::{events, exec};
@@ -56,20 +56,38 @@ fn run() { unsafe {
 fn key(h: HWND, k: u16) -> bool { if popup::key(k) { return true } let root = unsafe { GetAncestor(h, GA_ROOTOWNER) }; windows().iter().find(|w| w.hwnd() == root).is_some_and(|w| w.key(k)) }
 
 fn open(private: bool, urls: &[String], again: bool) {
-    let url = |u: &String| resolve(u, false).url; if private { open_window(true, urls.first().map(url).as_deref()); return } let (done, startup) = { let s = settings::cur(); (s.welcome_done, s.startup.clone()) }; let prev = session::previous(); let had: Vec<_> = prev.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
+    let url = |u: &String| resolve(u, false).url; let (done, startup) = { let s = settings::cur(); (s.welcome_done, s.startup.clone()) }; let prev = session::previous(); let had: Vec<_> = prev.windows.into_iter().filter(|w| !w.tabs.is_empty()).collect();
+    // windows from last time that don't come back by themselves can still be reopened
+    let later = |l: &[SavedWindow]| l.iter().filter(|w| worth(w)).map(|w| session::gone(Gone { what: w.clone(), time: now(), ..Default::default() })).collect::<Vec<_>>();
+    if private { later(&had); open_window(true, urls.first().map(url).as_deref()); return }
     if !done { if let Some(w) = open_window(false, Some("starzline://welcome/")) { for u in urls { w.open_tab(Some(&url(u)), false, None); } } return }
     if !had.is_empty() && (again || startup == "restore") { for s in &had { restore(s) } if let Some(w) = windows().first() { for u in urls { w.open_tab(Some(&url(u)), true, None); } } return }
-    let first = urls.first().map(url); let Some(w) = open_window(false, first.as_deref().or(if startup == "home" { None } else { Some("starzline://newtab/") })) else { return }; for u in urls.iter().skip(1) { w.open_tab(Some(&url(u)), false, None); }
-    if !had.is_empty() && !prev.clean && let Some(t) = w.active() { t.ask(Prompt { icon: "history", text: "Starzline didn't close properly last time.".into(), stays: true, buttons: vec![("Restore tabs", Rc::new(move || for s in &had { restore(s) }), true)], dismissed: None }) }
+    let ids = later(&had); let first = urls.first().map(url); let Some(w) = open_window(false, first.as_deref().or(if startup == "home" { None } else { Some("starzline://newtab/") })) else { return }; for u in urls.iter().skip(1) { w.open_tab(Some(&url(u)), false, None); }
+    if !ids.is_empty() && !prev.clean && let Some(t) = w.active() { t.ask(Prompt { icon: "history", text: "Starzline didn't close properly last time.".into(), stays: true, buttons: vec![("Restore tabs", Rc::new(move || for id in &ids { if let Some(g) = session::take(Some(*id)) { restore(&g.what) } }), true)], dismissed: None }) }
 }
-fn restore(s: &SavedWindow) { let Some(w) = create(false) else { return }; for t in &s.tabs { w.open_saved(t, None, false); } let l = w.tabs.borrow().clone(); if let Some(t) = l.get((s.active.max(0) as usize).min(l.len().saturating_sub(1))) { w.activate(t) } }
-fn create(private: bool) -> Option<Rc<Window>> { let Some(w) = Window::create(private) else { log("A window couldn't be made"); return None }; WINDOWS.with(|l| l.borrow_mut().push(w.clone())); set_last(&w); if !private && !QUITTING.get() { session::collect(collect) } Some(w) }
+fn restore(s: &SavedWindow) { if let Some(w) = create(false) { fill(&w, s) } }
+/// Only the tab in front loads. The rest wait until they're looked at.
+fn fill(w: &Rc<Window>, s: &SavedWindow) { let l: Vec<_> = s.tabs.iter().map(|t| w.open_saved(t, None, false)).collect(); if let Some(t) = l.get((s.active.max(0) as usize).min(l.len().saturating_sub(1))) { w.activate(t) } }
+/// Brings a closed window back. If the one in front has nothing in it but a new tab, the tabs go there.
+pub fn reopen(g: &Gone, front: &Rc<Window>) {
+    let blank = { let l = front.tabs.borrow(); if l.len() == 1 && l[0].address().starts_with("starzline://newtab") { Some(l[0].clone()) } else { None } };
+    let Some(w) = (if blank.is_some() { Some(front.clone()) } else { create(false) }) else { session::gone(g.clone()); return }; session::rehome(g.home, w.id); fill(&w, &g.what); if let Some(t) = blank { w.close_tab(&t, false) } w.focus_page()
+}
+fn worth(w: &SavedWindow) -> bool { w.tabs.iter().any(|t| crate::core::omnibox::is_web_url(&t.url) || t.url.starts_with("file:")) }
+/// What a window has open, to save.
+fn saved(w: &Rc<Window>) -> SavedWindow {
+    let l: Vec<_> = w.tabs.borrow().iter().filter(|t| { let u = t.address(); !u.is_empty() && !u.starts_with("starzline://welcome") }).cloned().collect(); let front = w.active(); SavedWindow { active: l.iter().position(|t| front.as_ref().is_some_and(|f| f.id == t.id)).unwrap_or(0) as i32, tabs: l.iter().map(|t| t.save()).collect() }
+}
+fn create(private: bool) -> Option<Rc<Window>> { create_at(private, None) }
+/// An empty window, for a tab that is moving to it. One given a place on the screen is being dragged there, and stays in the background until it's let go.
+pub fn create_at(private: bool, at: Option<(i32, i32, i32, i32)>) -> Option<Rc<Window>> { let Some(w) = Window::create(private, at) else { log("A window couldn't be made"); return None }; WINDOWS.with(|l| l.borrow_mut().push(w.clone())); set_last(&w); if !private && !QUITTING.get() { session::collect(collect) } Some(w) }
 pub fn open_window(private: bool, url: Option<&str>) -> Option<Rc<Window>> { let w = create(private)?; w.open_tab(Some(&url.map_or_else(|| if private { "starzline://private/".into() } else { w.home_url() }, String::from)), true, None); if url.is_none() { w.address.focus_all() } Some(w) }
-fn collect() -> Vec<SavedWindow> { windows().iter().filter(|w| !w.private && !w.tabs.borrow().is_empty()).map(|w| SavedWindow { tabs: w.tabs.borrow().iter().filter(|t| { let u = t.url.borrow(); !u.is_empty() && !u.starts_with("starzline://welcome") }).map(|t| t.save()).collect(), active: w.active().map_or(0, |t| w.index(&t)) as i32 }).collect() }
+fn collect() -> Vec<SavedWindow> { windows().iter().filter(|w| !w.private && !w.tabs.borrow().is_empty()).map(saved).collect() }
 
 /// Called while the window's tabs still exist.
 pub fn closing(w: &Rc<Window>) {
     let all = windows(); if !w.private && !QUITTING.get() && all.iter().filter(|x| !x.private).count() == 1 { session::save(true); session::pause() } // what to bring back is the last normal window, even if private ones stay open
+    if !w.private { let what = saved(w); if worth(&what) { session::gone(Gone { what, time: now(), home: w.id, ..Default::default() }); } } // after the save above, so the last window isn't kept twice
     WINDOWS.with(|l| l.borrow_mut().retain(|x| !Rc::ptr_eq(x, w))); let left = windows(); if LAST.with(|l| l.borrow().upgrade()).is_none_or(|x| Rc::ptr_eq(&x, w)) && let Some(x) = left.last() { set_last(x) } if w.private && !left.iter().any(|x| x.private) { downloads::forget_private() }
 }
 pub fn closed(_w: &Rc<Window>) { if count() == 0 { unsafe { PostQuitMessage(0) } } else if QUITTING.get() { exec::post(quit) } else { session::changed() } }

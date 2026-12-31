@@ -1,5 +1,6 @@
 // Measures memory use of Starzline, Chrome and Brave on this PC with the same sites, one browser after another.
 //   node bench/bench.mjs                       all three, loaded and after idle
+//   node bench/bench.mjs --only=starzline --flags="--one --two"   tries engine options without building
 //   node bench/bench.mjs --only=chrome --idle=420 --out=bench/results/x.json
 // Every browser gets a brand-new profile and its default settings. Only processes started here are counted or stopped.
 // Memory = "private working set" summed over the browser's whole process tree: what Task Manager shows as Memory.
@@ -11,7 +12,15 @@ const which = (opt("only") ?? "chrome,brave,starzline").split(","), idle = +(opt
 // every browser runs on the same separate, invisible desktop, so nobody's clicks can change a result
 const DESK = join(tmpdir(), "starzline-desk.exe"); if (!existsSync(DESK)) execFileSync("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe", ["/nologo", "/out:" + DESK, join(root, "tests/e2e/Desk.cs").replaceAll("/", "\\")]);
 const ps = c => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8", maxBuffer: 1 << 26 });
-function tree(pid) { const [procs, perf] = [JSON.parse(ps("Get-CimInstance Win32_Process|select ProcessId,ParentProcessId,Name|ConvertTo-Json -Compress")), JSON.parse(ps("Get-CimInstance Win32_PerfRawData_PerfProc_Process|select IDProcess,WorkingSetPrivate|ConvertTo-Json -Compress"))]; const ids = new Set([pid]); for (let grew = true; grew;) { grew = false; for (const p of procs) if (ids.has(p.ParentProcessId) && !ids.has(p.ProcessId)) { ids.add(p.ProcessId); grew = true; } } const bytes = perf.filter(p => ids.has(p.IDProcess)).reduce((a, p) => a + +p.WorkingSetPrivate, 0); return { mb: Math.round(bytes / 2 ** 20), processes: ids.size }; }
+function tree(pid) {
+  const [procs, perf] = [JSON.parse(ps("Get-CimInstance Win32_Process|select ProcessId,ParentProcessId,Name,CommandLine,@{n='Born';e={$_.CreationDate.ToFileTimeUtc()}}|ConvertTo-Json -Compress")), JSON.parse(ps("Get-CimInstance Win32_PerfRawData_PerfProc_Process|select IDProcess,WorkingSetPrivate,PrivateBytes|ConvertTo-Json -Compress"))];
+  // Windows gives a number out again once its program has closed, so "started by" only counts when the starter is the older one. Without that, other people's programs get added in
+  const born = new Map(procs.map(p => [p.ProcessId, p.Born ?? 0])), ids = new Set([pid]); for (let grew = true; grew;) { grew = false; for (const p of procs) if (ids.has(p.ParentProcessId) && !ids.has(p.ProcessId) && (p.Born ?? 0) >= born.get(p.ParentProcessId)) { ids.add(p.ProcessId); grew = true; } }
+  // commit is what the browser has asked Windows for, wherever it is kept. It shows whether memory was given back or only moved to disk
+  const kind = p => { const c = p.CommandLine ?? "", t = c.match(/--type=([\w-]+)/)?.[1]; return !t ? (p.ProcessId === pid ? "main" : "engine") : t === "renderer" && c.includes("--extension-process") ? "extension" : t === "utility" ? "helpers" : t; }, by = {}; let bytes = 0, commit = 0;
+  for (const p of procs) if (ids.has(p.ProcessId)) { const m = perf.find(x => x.IDProcess === p.ProcessId); if (!m) continue; bytes += +m.WorkingSetPrivate; commit += +m.PrivateBytes; const k = by[kind(p)] ??= { n: 0, mb: 0, commit: 0 }; k.n++; k.mb += +m.WorkingSetPrivate / 2 ** 20; k.commit += +m.PrivateBytes / 2 ** 20; }
+  for (const k of Object.values(by)) { k.mb = Math.round(k.mb); k.commit = Math.round(k.commit); } return { mb: Math.round(bytes / 2 ** 20), commit: Math.round(commit / 2 ** 20), processes: ids.size, by };
+}
 async function tabs() { return (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter(t => t.type === "page" && /^https?:/.test(t.url)); }
 /** Seconds from starting the program to its first page being ready, and page load times with an empty cache each time. */
 async function speed(name, exe, began) {
@@ -22,14 +31,14 @@ async function speed(name, exe, began) {
 }
 async function run(name) {
   const exe = EXES[name].find(existsSync); if (!exe) { console.log(name + ": not installed, skipped"); return null; } const dir = mkdtempSync(join(tmpdir(), "bench-" + name + "-")); let args, env = process.env;
-  if (name === "starzline") { writeFileSync(join(dir, "settings.json"), JSON.stringify({ welcomeDone: true })); args = ["--data-dir=" + dir, SITES[0]]; env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port }; } else args = ["--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=" + port, SITES[0]];
+  if (name === "starzline") { writeFileSync(join(dir, "settings.json"), JSON.stringify({ welcomeDone: true })); args = ["--data-dir=" + dir, SITES[0]]; env = { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=" + port + (opt("flags") ? " " + opt("flags") : "") }; } else args = ["--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=" + port, SITES[0]];
   const began = Date.now(), pidFile = join(dir, "pid.txt"), launcher = spawn(DESK, ["StarzlineBench" + process.pid, pidFile, exe, ...args], { env, stdio: "ignore" }); for (let i = 0; i < 50 && !existsSync(pidFile); i++) await sleep(20); await sleep(30); const p = { pid: +readFileSync(pidFile, "utf8") }; try {
     for (let i = 0; i < 100; i++) try { if ((await tabs()).length) break; } catch { await sleep(200); }
     if (process.argv.includes("--speed")) return await speed(name, exe, began);
     // each new tab opens in front, then the next one covers it, as when someone opens them one by one; the last stays in front
     for (const s of SITES.slice(1)) { await sleep(2500); if (name === "starzline") spawn(exe, ["--data-dir=" + dir, s], { stdio: "ignore" }); else await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(s)}`, { method: "PUT" }); }
-    await sleep(settle * 1000); const open = await tabs(), loaded = [tree(p.pid)]; await sleep(3000); loaded.push(tree(p.pid)); await sleep(3000); loaded.push(tree(p.pid)); const r = { name, version: ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`).trim(), tabs: open.length, titles: open.map(t => t.title), loaded: loaded.map(x => x.mb).sort((a, b) => a - b)[1], processes: loaded[1].processes, later: [] };
-    console.log(`${name}: ${r.tabs} tabs, ${r.loaded} MB loaded, ${r.processes} processes`); const start = Date.now(); while (idle && (Date.now() - start) / 1000 < idle) { await sleep(Math.min(60000, idle * 1000 - (Date.now() - start))); const t = tree(p.pid); r.later.push({ seconds: Math.round((Date.now() - start) / 1000 + settle), mb: t.mb }); console.log(`${name}: ${t.mb} MB after ${r.later.at(-1).seconds} s`); } r.version = ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`).trim(); return r;
+    await sleep(settle * 1000); const open = await tabs(), loaded = [tree(p.pid)]; await sleep(3000); loaded.push(tree(p.pid)); await sleep(3000); loaded.push(tree(p.pid)); const r = { name, version: ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`).trim(), tabs: open.length, titles: open.map(t => t.title), loaded: loaded.map(x => x.mb).sort((a, b) => a - b)[1], commit: loaded.map(x => x.commit).sort((a, b) => a - b)[1], processes: loaded[1].processes, by: loaded[1].by, later: [] };
+    console.log(`${name}: ${r.tabs} tabs, ${r.loaded} MB loaded, ${r.commit} MB committed, ${r.processes} processes ${JSON.stringify(r.by)}`); const start = Date.now(); while (idle && (Date.now() - start) / 1000 < idle) { await sleep(Math.min(60000, idle * 1000 - (Date.now() - start))); const t = tree(p.pid); r.later.push({ seconds: Math.round((Date.now() - start) / 1000 + settle), mb: t.mb, commit: t.commit, by: t.by }); console.log(`${name}: ${t.mb} MB, ${t.commit} committed, after ${r.later.at(-1).seconds} s ${JSON.stringify(t.by)}`); } r.version = ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`).trim(); return r;
   } finally { try { execFileSync("taskkill", ["/T", "/F", "/PID", String(p.pid)], { stdio: "ignore" }); } catch { } await sleep(2500); try { rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 400 }); } catch { } }
 }
 // a site that shows a robot check, an error or nothing at all in one browser makes the comparison unfair, so such a run is refused

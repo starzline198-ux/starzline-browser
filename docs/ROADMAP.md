@@ -2,11 +2,10 @@
 
 ## Next
 - **Code signing** with a Windows certificate, so the SmartScreen warning eventually goes away.
-- Drag a tab out into its own window; tab groups.
 
 ## Later
-- Extensions from the Chrome Web Store. WebView2 only loads unpacked ones today.
-- Reading mode, split view, vertical tabs.
+- More extensions on the popular list (`engine/shelf.rs`). The Chrome Web Store's terms only allow its own button, and that button only works in Chrome.
+- Reading mode.
 
 ## Other systems
 The interface and web engine are Windows-only. Most of `core/` and the pages in `src/web` could be reused; the window and engine layers would be rewritten: WKWebView on macOS, WebKitGTK on Linux. Neither is Chromium, so both would need their own compatibility testing.

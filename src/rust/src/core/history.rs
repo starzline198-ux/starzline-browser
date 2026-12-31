@@ -65,6 +65,8 @@ pub fn recent(limit: i64) -> Vec<Entry> { with("recent", |db| db.query("SELECT i
 pub fn top(limit: i64) -> Vec<Entry> { with("top", |db| db.query("SELECT id,url,title,last,visits FROM urls ORDER BY visits DESC, last DESC LIMIT ?1", &[limit.into()], entry)) }
 
 const TIDY: &str = "DELETE FROM urls WHERE id NOT IN (SELECT url_id FROM visits)";
+/// The address of a visit.
+pub fn address_of(visit: i64) -> Option<String> { with("reading", |db| db.query("SELECT u.id,u.url,u.title,u.last,u.visits FROM urls u JOIN visits v ON v.url_id=u.id WHERE v.id=?1", &[visit.into()], entry)).into_iter().next().map(|e| e.url) }
 pub fn delete_visit(id: i64) { with("deleting", |db| { db.run("DELETE FROM visits WHERE id=?1", &[id.into()])?; db.run(TIDY, &[]) }); }
 pub fn delete_url(url: &str) { with("deleting", |db| { db.run("DELETE FROM visits WHERE url_id IN (SELECT id FROM urls WHERE url=?1)", &[url.into()])?; db.run("DELETE FROM urls WHERE url=?1", &[url.into()]) }); }
 pub fn clear(from: i64, to: i64) { with("clearing", |db| { db.run("DELETE FROM visits WHERE time>=?1 AND time<?2", &[from.into(), end(to).into()])?; db.run(TIDY, &[])?; db.run("PRAGMA wal_checkpoint(TRUNCATE)", &[]) }); }

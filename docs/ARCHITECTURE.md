@@ -29,7 +29,7 @@ One `Starzline.exe` per person, with a named pipe that receives links from later
 
 ## How a tab sleeps
 1. **Freeze** after 60 seconds in the background: scripts stop and Windows may take the page's memory. Coming back is instant.
-2. **Suspend** after 5 minutes (you can change it; 1 minute when the PC is nearly out of memory): the page's process ends. The address, back and forward list and scroll position are kept, and the page reloads when you return.
+2. **Suspend** after 5 minutes (you can change it; 2 minutes for all but the five tabs left last, and 1 minute when the PC is nearly out of memory): the page's process ends. The address, back and forward list and scroll position are kept, and the page reloads when you return.
 
 Never: the tab you're looking at, tabs playing sound, downloading, using the camera or microphone, loading, waiting for an answer, pinned (unless you allow it), on your keep-awake list, or holding text you haven't sent. Typing is watched from an isolated world that the page can't see, and embedded frames are asked too.
 

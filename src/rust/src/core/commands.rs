@@ -10,7 +10,7 @@ pub const ALL: &[(&str, &str, &str)] = &[
     ("back", "Back", "Alt+Left"), ("forward", "Forward", "Alt+Right"), ("home", "Home", "Alt+Home"),
     ("bookmark", "Bookmark this page", "Ctrl+D"), ("bookmarks", "Bookmarks", "Ctrl+Shift+O"), ("bookmarkBar", "Show or hide the bookmarks bar", "Ctrl+Shift+B"),
     ("history", "History", "Ctrl+H"), ("downloads", "Downloads", "Ctrl+J"), ("memory", "Memory manager", "Shift+Escape"),
-    ("suspendOthers", "Suspend all background tabs", "Ctrl+Shift+S"),
+    ("split", "Start or end split view", "Alt+Shift+N"), ("suspendOthers", "Suspend all background tabs", "Ctrl+Shift+S"),
     ("clearData", "Clear browsing data", "Ctrl+Shift+Delete"), ("fullscreen", "Full screen", "F11"),
     ("zoomIn", "Zoom in", "Ctrl+OemPlus"), ("zoomOut", "Zoom out", "Ctrl+OemMinus"), ("zoomReset", "Reset zoom", "Ctrl+0"),
 ];

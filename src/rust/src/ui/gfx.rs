@@ -128,17 +128,20 @@ impl Drop for Buffer { fn drop(&mut self) { unsafe { SelectObject(self.dc, self.
 pub struct Canvas { buf: Option<Buffer>, rt: Option<ID2D1DCRenderTarget>, pub scale: f32 }
 impl Canvas {
     /// Draws a frame of the given size in pixels. `f` gets a pen that works in screen-independent units.
-    pub fn frame<T>(&mut self, w: i32, h: i32, dpi: u32, back: Color, f: impl FnOnce(&Pen) -> T) -> Option<T> { unsafe {
+    pub fn frame<T>(&mut self, w: i32, h: i32, dpi: u32, back: Color, f: impl FnOnce(&Pen) -> T) -> Option<T> { self.frame_at((0.0, 0.0), w, h, dpi, back, f) }
+    /// The same, but showing the part of the window that starts at `from`.
+    pub fn frame_at<T>(&mut self, from: (f32, f32), w: i32, h: i32, dpi: u32, back: Color, f: impl FnOnce(&Pen) -> T) -> Option<T> { unsafe {
         let (w, h) = (w.max(1), h.max(1)); self.scale = dpi as f32 / 96.0; if self.buf.as_ref().is_none_or(|b| b.w != w || b.h != h) { self.buf = None; self.buf = Buffer::new(w, h) } let buf = self.buf.as_ref()?;
         if self.rt.is_none() { self.rt = shared().d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES { r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE, pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, ..Default::default() }).ok() } let rt = self.rt.clone()?;
         rt.BindDC(buf.dc, &RECT { left: 0, top: 0, right: w, bottom: h }).ok()?; rt.SetDpi(dpi as f32, dpi as f32); rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        let t: ID2D1RenderTarget = rt.cast().ok()?; let brush = t.CreateSolidColorBrush(&back.d2d(), None).ok()?; t.BeginDraw(); t.SetTransform(&Matrix3x2::identity()); t.Clear(Some(&back.d2d())); let r = f(&Pen { rt: t.clone(), brush });
+        let t: ID2D1RenderTarget = rt.cast().ok()?; let brush = t.CreateSolidColorBrush(&back.d2d(), None).ok()?; t.BeginDraw(); let pen = Pen { rt: t.clone(), brush, from }; pen.home(); t.Clear(Some(&back.d2d())); let r = f(&pen);
         if let Err(e) = t.EndDraw(None, None) && e.code() == D2DERR_RECREATE_TARGET { self.rt = None } Some(r)
     } }
-    pub fn paint(&self, dc: HDC) { if let Some(b) = &self.buf { unsafe { let _ = BitBlt(dc, 0, 0, b.w, b.h, Some(b.dc), 0, 0, SRCCOPY); } } }
+    pub fn paint(&self, dc: HDC) { self.paint_at(dc, 0, 0) }
+    pub fn paint_at(&self, dc: HDC, x: i32, y: i32) { if let Some(b) = &self.buf { unsafe { let _ = BitBlt(dc, x, y, b.w, b.h, Some(b.dc), 0, 0, SRCCOPY); } } }
 }
 
-pub struct Pen { rt: ID2D1RenderTarget, brush: ID2D1SolidColorBrush }
+pub struct Pen { rt: ID2D1RenderTarget, brush: ID2D1SolidColorBrush, from: (f32, f32) }
 impl Pen {
     fn ink(&self, c: Color) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&c.d2d()) } &self.brush }
     pub fn fill(&self, r: Rect, radius: f32, c: Color) { unsafe { if radius <= 0.0 { self.rt.FillRectangle(&r.d2d(), self.ink(c)) } else { self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r.d2d(), radiusX: radius, radiusY: radius }, self.ink(c)) } } }
@@ -147,8 +150,8 @@ impl Pen {
     /// A soft shadow below a rounded box.
     pub fn shadow(&self, r: Rect, radius: f32) { for i in (1..=4).rev() { let d = i as f32 * 1.1; self.fill(Rect::new(r.x - d, r.y - d + 1.3, r.w + 2.0 * d, r.h + 2.0 * d), radius + d, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.055 }) } }
     pub fn text(&self, x: f32, y: f32, t: &Text, c: Color) { unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &t.0, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
-    fn at(&self, x: f32, y: f32, k: f32) { unsafe { self.rt.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y }) } }
-    fn home(&self) { unsafe { self.rt.SetTransform(&Matrix3x2::identity()) } }
+    fn at(&self, x: f32, y: f32, k: f32) { unsafe { self.rt.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x - self.from.0, M32: y - self.from.1 }) } }
+    fn home(&self) { self.at(0.0, 0.0, 1.0) }
     /// An icon in a square box. The line stays about the same thickness at every size.
     pub fn icon(&self, name: &'static str, r: Rect, size: f32, c: Color) { self.icon_filled(name, r, size, c, None) }
     pub fn icon_filled(&self, name: &'static str, r: Rect, size: f32, c: Color, inside: Option<Color>) {
@@ -158,7 +161,7 @@ impl Pen {
     /// An icon turned by some degrees around its middle.
     pub fn icon_turned(&self, name: &'static str, r: Rect, size: f32, c: Color, degrees: f32) {
         if degrees.abs() < 0.05 { return self.icon(name, r, size, c) } let Some(g) = shape(name) else { return }; let k = size / 24.0; let (s, o) = degrees.to_radians().sin_cos(); let (s, o) = (s * k, o * k); let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        unsafe { self.rt.SetTransform(&Matrix3x2 { M11: o, M12: s, M21: -s, M22: o, M31: x - 12.0 * o + 12.0 * s, M32: y - 12.0 * s - 12.0 * o }); self.rt.DrawGeometry(&g, self.ink(c), 1.75 * 24.0 / size * 0.86, &shared().round) } self.home()
+        unsafe { self.rt.SetTransform(&Matrix3x2 { M11: o, M12: s, M21: -s, M22: o, M31: x - 12.0 * o + 12.0 * s - self.from.0, M32: y - 12.0 * s - 12.0 * o - self.from.1 }); self.rt.DrawGeometry(&g, self.ink(c), 1.75 * 24.0 / size * 0.86, &shared().round) } self.home()
     }
     /// The Starzline mark, or any other filled shape drawn in a 24 by 24 box.
     pub fn solid(&self, name: &'static str, r: Rect, size: f32, c: Color) { let Some(g) = shape(name) else { return }; let b = r.center(size, size); self.at(b.x, b.y, size / 24.0); unsafe { self.rt.FillGeometry(&g, self.ink(c), None) } self.home() }

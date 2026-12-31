@@ -2,6 +2,7 @@
 pub mod address;
 pub mod clock;
 pub mod dialogs;
+pub mod drop;
 pub mod extpanel;
 pub mod gfx;
 pub mod groups;

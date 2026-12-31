@@ -42,6 +42,15 @@ impl Strip {
     pub fn reveal(&self, t: &Tab) { self.reveal.set(Some(t.id)); self.born.set(Some(Instant::now())) }
     pub fn wheel(&self, y: f32, by: f32, w: &Window) { let r = self.at.get(); if y >= r.y && y < r.bottom() { self.scroll.set(self.scroll.get() - by * 90.0); w.redraw() } }
 
+    /// Whether holding something over this control does something: any tab, or a folded group.
+    pub fn opens(&self, w: &Window, id: &str) -> bool { bits(w).iter().any(|b| b.owns(id) && match b { Bit::Tab(_) => true, Bit::Name(g, _) => g.folded.get() }) }
+    /// Something dragged from a page or another program was held over it.
+    pub fn open(&self, w: &Rc<Window>, id: &str) { match bits(w).into_iter().find(|b| b.owns(id)) { Some(Bit::Tab(t)) => w.activate(&t), Some(Bit::Name(g, _)) if g.folded.get() => w.fold(&g), _ => {} } }
+    /// Something being dragged is near an end of the row, so more of it comes into view when there is more.
+    pub fn nudge(&self, x: f32, y: f32, w: &Window) {
+        let r = self.at.get(); if !r.inset(-8.0).has(x, y) { return } let (a, from, to) = if self.side.get() { (y, r.y, r.bottom()) } else { (x, r.x, r.right()) }; let by = if a < from + 20.0 { 0.12 } else if a > to - 20.0 { -0.12 } else { return }; self.wheel(r.y, by, w)
+    }
+
     /// Draws the tabs in the room given and says where the last one ends.
     pub fn draw(&self, ui: &mut Ui, w: &Rc<Window>, r: Rect) -> f32 {
         if self.side.replace(false) { self.scroll.set(0.0) } self.at.set(r); let all = bits(w); let tabs: Vec<Rc<Tab>> = all.iter().filter_map(|b| if let Bit::Tab(t) = b { Some(t.clone()) } else { None }).collect(); let inside = ui.is_hot("strip") || all.iter().any(|b| b.owns(ui.hot())); if self.held.get() > 0.0 && !inside { self.held.set(0.0) }

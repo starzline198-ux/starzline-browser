@@ -25,4 +25,4 @@ Tests run the real, built program with a throwaway profile. Web pages are driven
 Import fixtures: `node tests/unit/fixtures.mjs <empty folder>`.
 
 ## Not automated
-Looks (use `tools/tour.mjs`), dragging tabs with a real mouse, camera and microphone, printing, several screens with different scaling.
+Looks (use `tools/tour.mjs`), dragging tabs with a real mouse, dragging a photo to another tab (`node tests/mouse/drag.mjs top`, then `side`: it takes over the mouse for about ten seconds each time), camera and microphone, printing, several screens with different scaling.

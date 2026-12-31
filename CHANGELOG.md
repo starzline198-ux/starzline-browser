@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers follow [semantic versioning](https://semver.org).
 
+## 1.3.1
+
+- Fixed: a photo, link, text or file dragged from a page can be taken to another tab. Hold it over the tab for a moment, and drop it on the page that opens. It works for tabs down the side, folded groups and other windows too.
+
 ## 1.3.0
 
 - Tab groups: put tabs together under a name and a colour, and fold them away with a click. A group can be moved to its own window, closed, and brought back with Ctrl+Shift+T.

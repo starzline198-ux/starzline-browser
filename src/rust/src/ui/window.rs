@@ -47,7 +47,7 @@ impl Window {
         unsafe {
             let m = MARGINS { cyTopHeight: 1, ..Default::default() }; let _ = DwmExtendFrameIntoClientArea(h, &m); crate::app::set_icons(h, private); let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        w.address.attach(&w); w.colour_frame(true); w.layout(); let _ = unsafe { ShowWindow(h, if max { SW_SHOWMAXIMIZED } else if at.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOW }) }; w.ready.set(true); Some(w)
+        super::drop::accept(w.me.clone(), h); w.address.attach(&w); w.colour_frame(true); w.layout(); let _ = unsafe { ShowWindow(h, if max { SW_SHOWMAXIMIZED } else if at.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOW }) }; w.ready.set(true); Some(w)
     }
     pub fn surface(&self) -> Rc<Surface> { self.surface.borrow().clone().expect("the window has been made") }
     pub fn hwnd(&self) -> HWND { self.surface.borrow().as_ref().map(|s| s.hwnd()).unwrap_or_default() }
@@ -187,7 +187,7 @@ impl Window {
             }
             WM_CLOSE => { self.close(); Some(LRESULT(0)) }
             WM_QUERYENDSESSION => { app::session_ending(); Some(LRESULT(1)) }
-            WM_DESTROY => { app::closed(self); None }
+            WM_DESTROY => { super::drop::refuse(h); app::closed(self); None }
             _ => None,
         }
     } }

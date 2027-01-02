@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Version numbers follow [semantic versioning](https://semver.org).
 
+## 1.3.2
+
+- Fixed: after a video or F11 had filled the screen, a maximized window kept that size, and a taskbar that hides itself away no longer came up over it.
+
 ## 1.3.1
 
 - Fixed: a photo, link, text or file dragged from a page can be taken to another tab. Hold it over the tab for a moment, and drop it on the page that opens. It works for tabs down the side, folded groups and other windows too.

@@ -162,7 +162,7 @@ impl Window {
         let point = |l: LPARAM| { let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: ((l.0 >> 16) & 0xFFFF) as i16 as i32 }; let _ = ScreenToClient(h, &mut p); let k = self.surface().scale(); (p.x as f32 / k, p.y as f32 / k) };
         match m {
             // keep Windows' own invisible edges for resizing, but draw over the title bar
-            WM_NCCALCSIZE if w.0 != 0 => { let p = &mut *(l.0 as *mut NCCALCSIZE_PARAMS); if self.full() { return Some(LRESULT(0)) } let top = p.rgrc[0].top; DefWindowProcW(h, m, w, l); p.rgrc[0].top = top; if IsZoomed(h).as_bool() { let d = windows::Win32::UI::HiDpi::GetDpiForWindow(h); p.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) } Some(LRESULT(0)) }
+            WM_NCCALCSIZE if w.0 != 0 => { let p = &mut *(l.0 as *mut NCCALCSIZE_PARAMS); if self.full() { return Some(LRESULT(0)) } let top = p.rgrc[0].top; DefWindowProcW(h, m, w, l); p.rgrc[0].top = top; if IsZoomed(h).as_bool() { let d = windows::Win32::UI::HiDpi::GetDpiForWindow(h); p.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d); super::surface::spare_hidden_taskbar(&mut p.rgrc[0]) } Some(LRESULT(0)) }
             WM_NCHITTEST => {
                 let d = DefWindowProcW(h, m, w, l); if d.0 != HTCLIENT as isize || self.full() { return Some(d) } let (x, y) = point(l); let s = self.surface(); let wide = s.size().0;
                 if y < 5.0 && !self.maximized() { return Some(LRESULT(if x < 10.0 { HTTOPLEFT } else if x > wide - 10.0 { HTTOPRIGHT } else { HTTOP } as isize)) }
@@ -203,7 +203,7 @@ impl Window {
             if on {
                 let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }; let _ = GetWindowPlacement(h, &mut p); let style = GetWindowLongW(h, GWL_STYLE); self.before.set(Some((p, style))); self.full_by_page.set(page); self.full_by_person.set(person); SetWindowLongW(h, GWL_STYLE, style & !(WS_CAPTION.0 | WS_THICKFRAME.0 | WS_MAXIMIZE.0) as i32);
                 let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; let _ = GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut i); let r = i.rcMonitor; let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
-            } else { self.full_by_page.set(false); self.full_by_person.set(false); if let Some((p, style)) = self.before.take() { SetWindowLongW(h, GWL_STYLE, style); let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED); let _ = SetWindowPlacement(h, &p); } self.colour_frame(true) }
+            } else { self.full_by_page.set(false); self.full_by_person.set(false); if let Some((p, style)) = self.before.take() { /* still marked as maximized, it would keep the size of the whole screen */ SetWindowLongW(h, GWL_STYLE, style & !(WS_MAXIMIZE.0 as i32)); let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED); let _ = SetWindowPlacement(h, &p); } self.colour_frame(true) }
         } self.layout()
     }
 

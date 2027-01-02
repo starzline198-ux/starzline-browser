@@ -18,6 +18,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
+/// A maximized window that covers the whole screen looks like a full-screen game to Windows, which then keeps a taskbar that hides itself away.
+/// So a thin strip is left free at the edges where such a bar is waiting, as other programs do. `inside` is where the window's contents are about to go.
+pub fn spare_hidden_taskbar(inside: &mut RECT) { unsafe {
+    use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA, SHAppBarMessage}; const STRIP: i32 = 2;
+    let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() }; if !GetMonitorInfoW(MonitorFromRect(inside, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() { return } let r = m.rcMonitor;
+    let waits = |edge: u32| { let mut d = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, uEdge: edge, rc: r, ..Default::default() }; SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut d) != 0 };
+    if waits(ABE_BOTTOM) { inside.bottom = inside.bottom.min(r.bottom - STRIP) } if waits(ABE_TOP) { inside.top = inside.top.max(r.top + STRIP) } if waits(ABE_LEFT) { inside.left = inside.left.max(r.left + STRIP) } if waits(ABE_RIGHT) { inside.right = inside.right.min(r.right - STRIP) }
+} }
+
 pub type Act = Rc<dyn Fn()>;
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Role { #[default] Button, Tab, Tabs, Text, Edit, Item, Tip }

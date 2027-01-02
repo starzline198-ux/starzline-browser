@@ -18,6 +18,10 @@ test("clicking, closing and dragging work in the column", async () => {
 test("a tab pulled out sideways gets its own window", async () => {
   const t = await at("Page three"), k = t.h / 34; await b.ui("haul", { name: "Page three", path: [t.x + 330 * k, t.y + 60, t.x + 420 * k, t.y + 90].map(Math.round) }); const l = await until(async () => { const l = await b.ui("layout"); return l.length === 2 && l; }, "two windows"); assert.deepEqual(l.map(w => w.tabs.join()).sort(), ["Page three", "Page two,Page one,Page four"].sort()); await b.ui("close", { window: "Page three" }); await until(async () => (await b.ui("layout")).length === 1, "one window");
 });
+test("a maximized window is the same again after full screen", async () => {
+  const size = async () => { const { x, y, w, h } = (await b.ui("layout"))[0]; return [x, y, w, h].join(); }, first = await size(); await b.click("Maximize"); await until(() => b.ui("has", { name: "Restore" }), "the restore button"); const big = await until(async () => { const s = await size(); return s !== first && s; }, "it to be maximized");
+  await b.ui("keys", { keys: "f11" }); await until(async () => await size() !== big, "full screen"); await b.ui("keys", { keys: "f11" }); await until(async () => await size() === big, "the same size as before"); await b.click("Restore"); await until(async () => await size() === first, "the window again");
+});
 test("a page can still fill the screen, and the tabs can go back on top", async () => {
   const win = (await b.ui("layout"))[0]; await b.ui("keys", { keys: "f11" }); await until(async () => (await b.ui("layout"))[0].w > win.w, "full screen"); await b.ui("keys", { keys: "f11" }); await until(async () => (await b.ui("layout"))[0].w === win.w, "the window again");
   await b.ui("right", { name: "Page one" }); await b.click("Show tabs across the top"); const one = await until(async () => { const [x, y] = [await at("Page two"), await at("Page one")]; return Math.abs(x.y - y.y) < 2 && x; }, "a row"); assert.ok(one); assert.doesNotMatch(b.log(), /Unhandled/);
